@@ -1,6 +1,8 @@
 #import "LCMHNexusModDetailVC.h"
 #import "LCMHCommon.h"
 #import "LCMHModManager.h"
+#import "LCMHDownloader.h"
+#import "LCMHDownloadSheetVC.h"
 #import "LCMHNexusWebDownloadVC.h"
 #import "LCMHEventQuestUnlocker.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -17,7 +19,6 @@
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIImageView *bannerImageView;
 @property (nonatomic, strong, nullable) UIAlertController *progressAlert;
-@property (nonatomic, strong, nullable) NSURLSessionDownloadTask *activeDownloadTask;
 @end
 
 @implementation LCMHNexusModDetailVC
@@ -35,7 +36,13 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.title = (self.modItem.source == LCMHWorkshopSourceGameBanana) ? @"香蕉网 Mod 详情" : @"N 网 Mod 详情";
+    switch (self.modItem.source) {
+        case LCMHWorkshopSourceGameBanana: self.title = @"香蕉网 Mod 详情"; break;
+        case LCMHWorkshopSourceThunderstore: self.title = @"Thunderstore 详情"; break;
+        case LCMHWorkshopSourceGitHub: self.title = @"GitHub Release 详情"; break;
+        case LCMHWorkshopSourceModrinth: self.title = @"Modrinth 详情"; break;
+        default: self.title = @"N 网 Mod 详情"; break;
+    }
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
                                                                              style:UIBarButtonItemStylePlain
@@ -89,7 +96,11 @@
     metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
     metaLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
     metaLabel.textColor = UIColor.secondaryLabelColor;
-    NSString *srcName = (self.modItem.source == LCMHWorkshopSourceGameBanana) ? @"香蕉网 (免登录直链)" : @"NexusMods";
+    NSString *srcName = @"NexusMods";
+    if (self.modItem.source == LCMHWorkshopSourceGameBanana) srcName = @"香蕉网 (免登录多线程直链)";
+    else if (self.modItem.source == LCMHWorkshopSourceThunderstore) srcName = @"Thunderstore (免登录多线程直链)";
+    else if (self.modItem.source == LCMHWorkshopSourceGitHub) srcName = @"GitHub Releases (开源多线程直链)";
+    else if (self.modItem.source == LCMHWorkshopSourceModrinth) srcName = @"Modrinth (免登录多线程直链)";
     metaLabel.text = [NSString stringWithFormat:@"%@ · 作者：%@ · 👍 %ld · 分类：%@",
                       srcName,
                       self.modItem.author.length ? self.modItem.author : @"未知",
@@ -177,6 +188,59 @@
     LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
     __weak typeof(self) weakSelf = self;
 
+    if (self.modItem.source == LCMHWorkshopSourceThunderstore) {
+        self.loadingFiles = NO;
+        if (self.modItem.directDownloadUrl.length > 0) {
+            LCMHNexusModFile *f = [LCMHNexusModFile new];
+            f.fileId = 1;
+            NSString *ver = self.modItem.latestVersion.length ? self.modItem.latestVersion : @"latest";
+            f.name = [NSString stringWithFormat:@"%@-%@.zip", self.modItem.name ?: @"mod", ver];
+            f.uri = f.name;
+            f.version = ver;
+            f.category = @"MAIN";
+            f.directDownloadUrl = self.modItem.directDownloadUrl;
+            f.sizeInBytes = self.modItem.fileSizeBytes;
+            [LCMHNexusClient evaluateCompatibilityForFile:f
+                                            targetAdapter:ad
+                                               gameDomain:self.modItem.gameDomain
+                                                   gameId:self.modItem.gameId
+                                                   source:LCMHWorkshopSourceThunderstore];
+            self.files = @[f];
+        } else {
+            self.files = @[];
+        }
+        [self.tableView reloadData];
+        return;
+    }
+
+    if (self.modItem.source == LCMHWorkshopSourceGitHub) {
+        [[LCMHNexusClient sharedClient] fetchGitHubFilesForRepoFullName:self.modItem.externalId ?: @""
+                                                          targetAdapter:ad
+                                                             gameDomain:self.targetGame.defaultNexusDomain
+                                                                 gameId:self.targetGame.defaultNexusGameId
+                                                             completion:^(NSArray<LCMHNexusModFile *> *files, NSError *error) {
+            weakSelf.loadingFiles = NO;
+            if (error) weakSelf.loadError = error.localizedDescription;
+            else weakSelf.files = files ?: @[];
+            [weakSelf.tableView reloadData];
+        }];
+        return;
+    }
+
+    if (self.modItem.source == LCMHWorkshopSourceModrinth) {
+        [[LCMHNexusClient sharedClient] fetchModrinthFilesForProjectId:self.modItem.externalId ?: @""
+                                                         targetAdapter:ad
+                                                            gameDomain:self.targetGame.defaultNexusDomain
+                                                                gameId:self.targetGame.defaultNexusGameId
+                                                            completion:^(NSArray<LCMHNexusModFile *> *files, NSError *error) {
+            weakSelf.loadingFiles = NO;
+            if (error) weakSelf.loadError = error.localizedDescription;
+            else weakSelf.files = files ?: @[];
+            [weakSelf.tableView reloadData];
+        }];
+        return;
+    }
+
     if (self.modItem.source == LCMHWorkshopSourceGameBanana) {
         [[LCMHNexusClient sharedClient] fetchGameBananaFilesForModId:self.modItem.modId
                                                               gameId:self.modItem.gameId
@@ -203,7 +267,6 @@
 }
 
 - (void)closeTapped {
-    [self.activeDownloadTask cancel];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -238,17 +301,16 @@
 }
 
 - (void)startDownloadForFile:(LCMHNexusModFile *)file {
-    // 1. GameBanana direct CDN URL (Zero login, 1-tap instant download!)
+    // 1. Direct CDN URL (GameBanana, Thunderstore, GitHub Releases, Modrinth -> Motrix multi-stream engine!)
     if (file.directDownloadUrl.length > 0) {
         NSURL *dl = [NSURL URLWithString:file.directDownloadUrl];
         if (dl) {
-            [self showProgressAlertTitle:@"正在从香蕉网高速直链下载…" message:file.name];
             [self downloadDirectlyFromURL:dl file:file];
             return;
         }
     }
 
-    // 2. NexusMods Premium API Key or Free built-in WebView
+    // 2. NexusMods Premium API Key or Free built-in WebView (which auto-hands off Slow Download URL to multi-stream engine!)
     NSString *apiKey = [LCMHModManager sharedManager].nexusApiKey;
     NSString *webUrlStr = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld?tab=files&file_id=%ld",
                            self.modItem.gameDomain, (long)self.modItem.modId, (long)file.fileId];
@@ -263,17 +325,15 @@
                                                                  apiKey:apiKey
                                                              completion:^(NSURL *downloadURL, NSError *error) {
             if (!weakSelf) return;
-            if (downloadURL) {
-                [weakSelf downloadDirectlyFromURL:downloadURL file:file];
-            } else {
-                [weakSelf dismissProgressAlertWithCompletion:^{
-                    if (webURL) {
-                        [weakSelf presentWebDownloaderForURL:webURL
-                                            expectedFileName:file.uri.length ? file.uri : file.name
-                                                 fileVersion:file.version];
-                    }
-                }];
-            }
+            [weakSelf dismissProgressAlertWithCompletion:^{
+                if (downloadURL) {
+                    [weakSelf downloadDirectlyFromURL:downloadURL file:file];
+                } else if (webURL) {
+                    [weakSelf presentWebDownloaderForURL:webURL
+                                        expectedFileName:file.uri.length ? file.uri : file.name
+                                             fileVersion:file.version];
+                }
+            }];
         }];
     } else if (webURL) {
         [self presentWebDownloaderForURL:webURL
@@ -283,28 +343,23 @@
 }
 
 - (void)downloadDirectlyFromURL:(NSURL *)url file:(LCMHNexusModFile *)file {
-    __weak typeof(self) weakSelf = self;
     NSString *fname = file.uri.length ? file.uri : [NSString stringWithFormat:@"%@.zip", LCMHSanitizeIdentifier(file.name)];
-    self.activeDownloadTask = [[LCMHNexusClient sharedClient] downloadFileFromURL:url
-                                                                suggestedFileName:fname
-                                                                         progress:^(double fraction, int64_t written, int64_t total) {
-        if (total > 0) {
-            weakSelf.progressAlert.message = [NSString stringWithFormat:@"%@\n%@ / %@ (%.0f%%)",
-                                              file.name,
-                                              LCMHFormatBytes((uint64_t)MAX(0, written)),
-                                              LCMHFormatBytes((uint64_t)total),
-                                              fraction * 100.0];
-        }
-    } completion:^(NSURL *localFileURL, NSError *error) {
-        weakSelf.activeDownloadTask = nil;
-        if (!localFileURL || error) {
-            [weakSelf dismissProgressAlertWithCompletion:^{
-                [weakSelf showAlertTitle:@"下载失败" message:error.localizedDescription ?: @"请重试或点击右上角「网页打开」下载。"];
-            }];
-            return;
-        }
+    LCMHDownloadRequest *req = [LCMHDownloadRequest new];
+    req.url = url;
+    req.suggestedFileName = fname;
+    req.referer = self.modItem.profileUrl;
+    req.maxConnections = MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections);
+
+    LCMHDownloadSheetVC *sheet = [[LCMHDownloadSheetVC alloc] initWithDownloadRequest:req modTitle:self.modItem.name];
+    __weak typeof(self) weakSelf = self;
+    sheet.onDownloadFinished = ^(NSURL *localFileURL, NSString *resolvedName) {
+        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:resolvedName];
         [weakSelf installDownloadedLocalFile:localFileURL version:file.version];
-    }];
+    };
+    sheet.onRequestWebFallback = ^(NSURL *fallbackURL) {
+        [weakSelf presentWebDownloaderForURL:fallbackURL expectedFileName:fname fileVersion:file.version];
+    };
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)presentWebDownloaderForURL:(NSURL *)url
@@ -475,7 +530,9 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.title = (self.source == LCMHWorkshopSourceGameBanana) ? @"绑定香蕉网游戏（全站搜）" : @"绑定 N 网游戏（全站搜）";
+    if (self.source == LCMHWorkshopSourceGameBanana) self.title = @"绑定香蕉网游戏（全站搜）";
+    else if (self.source == LCMHWorkshopSourceThunderstore) self.title = @"绑定 Thunderstore 专区";
+    else self.title = @"绑定 N 网游戏（全站搜）";
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
                                                                              style:UIBarButtonItemStylePlain
@@ -514,7 +571,28 @@
 
 - (void)populateRecommendedGames {
     NSMutableArray<LCMHNexusGameItem *> *arr = [NSMutableArray array];
-    if (self.source == LCMHWorkshopSourceGameBanana) {
+    if (self.source == LCMHWorkshopSourceThunderstore) {
+        NSArray<NSDictionary *> *tsPresets = @[
+            @{@"d": @"riskofrain2",       @"n": @"Risk of Rain 2",        @"m": @8200},
+            @{@"d": @"valheim",           @"n": @"Valheim",               @"m": @15000},
+            @{@"d": @"lethal-company",    @"n": @"Lethal Company",        @"m": @11000},
+            @{@"d": @"cult-of-the-lamb",  @"n": @"Cult of the Lamb",      @"m": @120},
+            @{@"d": @"subnautica",        @"n": @"Subnautica",            @"m": @600},
+            @{@"d": @"balatro",           @"n": @"Balatro",               @"m": @400},
+            @{@"d": @"hades-ii",          @"n": @"Hades II",              @"m": @150},
+            @{@"d": @"bonelab",           @"n": @"BONELAB",               @"m": @4500},
+            @{@"d": @"talespire",         @"n": @"TaleSpire",             @"m": @490},
+            @{@"d": @"enter-the-gungeon", @"n": @"Enter the Gungeon",     @"m": @350},
+        ];
+        for (NSDictionary *p in tsPresets) {
+            LCMHNexusGameItem *g = [LCMHNexusGameItem new];
+            g.source = LCMHWorkshopSourceThunderstore;
+            g.domainName = p[@"d"];
+            g.name = p[@"n"];
+            g.modCount = [p[@"m"] integerValue];
+            [arr addObject:g];
+        }
+    } else if (self.source == LCMHWorkshopSourceGameBanana) {
         NSArray<NSDictionary *> *gbPresets = @[
             @{@"id": @17088, @"n": @"Monster Hunter Generations Ultimate (MHGU)"},
             @{@"id": @8898,  @"n": @"Monster Hunter Rise (Switch/PC)"},
@@ -571,7 +649,13 @@
     self.searching = YES;
     [self.tableView reloadData];
     __weak typeof(self) weakSelf = self;
-    if (self.source == LCMHWorkshopSourceGameBanana) {
+    if (self.source == LCMHWorkshopSourceThunderstore) {
+        [[LCMHNexusClient sharedClient] searchThunderstoreCommunitiesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
+            weakSelf.searching = NO;
+            if (games) weakSelf.results = games;
+            [weakSelf.tableView reloadData];
+        }];
+    } else if (self.source == LCMHWorkshopSourceGameBanana) {
         [[LCMHNexusClient sharedClient] searchGameBananaGamesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
             weakSelf.searching = NO;
             if (games) weakSelf.results = games;
@@ -619,9 +703,13 @@
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     cell.textLabel.text = g.name;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    cell.detailTextLabel.text = (g.source == LCMHWorkshopSourceGameBanana)
-        ? [NSString stringWithFormat:@"GameBanana ID: %ld（免登录直链下载）", (long)g.gameId]
-        : [NSString stringWithFormat:@"域名：%@ · 约 %ld 个 Mod", g.domainName, (long)g.modCount];
+    if (g.source == LCMHWorkshopSourceGameBanana) {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"GameBanana ID: %ld（免登录多线程直链）", (long)g.gameId];
+    } else if (g.source == LCMHWorkshopSourceThunderstore) {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"Thunderstore: %@ · 约 %ld 个 Mod（免登录直链）", g.domainName, (long)g.modCount];
+    } else {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"域名：%@ · 约 %ld 个 Mod", g.domainName, (long)g.modCount];
+    }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }

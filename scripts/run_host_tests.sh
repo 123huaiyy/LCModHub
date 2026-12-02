@@ -18,6 +18,7 @@ xcrun clang \
   "$PROJECT_DIR/Sources/LCMHZipArchive.m" \
   "$PROJECT_DIR/Sources/LCMHREEngineConverter.m" \
   "$PROJECT_DIR/Sources/LCMHEventQuestUnlocker.m" \
+  "$PROJECT_DIR/Sources/LCMHDownloader.m" \
   "$PROJECT_DIR/Sources/LCMHNexusClient.m" \
   "$PROJECT_DIR/Tests/LCModHubTests.m" \
   "$HOST_PREFIX/lib/libarchive.a" \

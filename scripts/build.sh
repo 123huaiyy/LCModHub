@@ -54,6 +54,8 @@ xcrun --sdk iphoneos clang \
   Sources/LCMHEventQuestUnlocker.m \
   Sources/LCMHHostBridge.m \
   Sources/LCMHModManager.m \
+  Sources/LCMHDownloader.m \
+  Sources/LCMHDownloadSheetVC.m \
   Sources/LCMHNexusClient.m \
   Sources/LCMHNexusWebDownloadVC.m \
   Sources/LCMHNexusModDetailVC.m \

@@ -1,5 +1,8 @@
 #import "LCMHNexusWebDownloadVC.h"
 #import "LCMHCommon.h"
+#import "LCMHDownloader.h"
+#import "LCMHDownloadSheetVC.h"
+#import "LCMHModManager.h"
 #import <WebKit/WebKit.h>
 
 @interface LCMHNexusWebDownloadVC () <WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
@@ -12,6 +15,10 @@
 @property (nonatomic, strong) UIView *downloadBanner;
 @property (nonatomic, strong) UILabel *downloadLabel;
 @property (nonatomic, strong) UIProgressView *downloadProgress;
+
+@property (nonatomic, copy, nullable) NSString *cachedUserAgent;
+@property (nonatomic, assign) BOOL handoffInProgress;
+@property (nonatomic, assign) BOOL forceWebKitDownloadOnce;
 
 @property (nonatomic, strong, nullable) WKDownload *activeDownload;
 @property (nonatomic, strong, nullable) NSURL *activeDownloadDestURL;
@@ -27,7 +34,7 @@
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
         _initialURL = initialURL;
-        _modTitle = modTitle ?: @"NexusMods 下载";
+        _modTitle = modTitle ?: @"内置加速下载";
         _expectedFileName = expectedFileName;
     }
     return self;
@@ -79,7 +86,8 @@
     tipLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     tipLabel.textColor = UIColor.labelColor;
     tipLabel.numberOfLines = 0;
-    tipLabel.text = @"登录账号并点击下载（如 N网 Slow Download / 3DM / 香蕉网 / GitHub）后，ZIP / RAR / 7Z / PAK / 存档将被自动拦截接管并直接解压安装！";
+    NSUInteger conns = MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections);
+    tipLabel.text = [NSString stringWithFormat:@"⚡ 已启用内置类 Motrix %lu 线程加速：点下载（如 N网 Slow Download / 3DM / 游侠 / 香蕉网）后自动抓直链转入多线程下载器（断点续传 + 复制直链）并自动解压安装！", (unsigned long)conns];
     [tipBar addSubview:tipLabel];
 
     self.pageProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
@@ -87,7 +95,7 @@
     self.pageProgress.tintColor = UIColor.systemTealColor;
     [self.view addSubview:self.pageProgress];
 
-    // Persistent WebKit store so user stays logged into NexusMods
+    // Persistent WebKit store so user stays logged into NexusMods / 3DM / 游侠 / 9DM / GBAtemp
     WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
     cfg.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
     cfg.allowsInlineMediaPlayback = YES;
@@ -98,7 +106,7 @@
     self.webView.allowsBackForwardNavigationGestures = YES;
     [self.view addSubview:self.webView];
 
-    // Download progress floating banner (hidden until download starts)
+    // Fallback WKDownload banner (only visible when fallback mode is triggered)
     self.downloadBanner = [UIView new];
     self.downloadBanner.translatesAutoresizingMaskIntoConstraints = NO;
     self.downloadBanner.hidden = YES;
@@ -155,6 +163,12 @@
     ]];
 
     [self.webView addObserver:self forKeyPath:@"estimatedProgress" options:NSKeyValueObservingOptionNew context:nil];
+    __weak typeof(self) weakSelf = self;
+    [self.webView evaluateJavaScript:@"navigator.userAgent" completionHandler:^(id result, NSError *error) {
+        if ([result isKindOfClass:NSString.class] && [(NSString *)result length] > 0) {
+            weakSelf.cachedUserAgent = (NSString *)result;
+        }
+    }];
     [self.webView loadRequest:[NSURLRequest requestWithURL:self.initialURL]];
 }
 
@@ -200,6 +214,91 @@
     }
 }
 
+#pragma mark - Motrix-Style Multi-Stream Handoff
+
+- (BOOL)isDirectDownloadURL:(NSURL *)url {
+    if (!url) return NO;
+    NSString *scheme = url.scheme.lowercaseString;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) return NO;
+
+    NSString *pathExt = url.pathExtension.lowercaseString;
+    NSArray<NSString *> *exts = @[@"zip", @"rar", @"7z", @"tar", @"gz", @"tgz", @"xz", @"txz", @"pak", @"nro", @"pck", @"bin", @"jar", @"mrpack"];
+    if ([exts containsObject:pathExt]) return YES;
+
+    NSString *host = url.host.lowercaseString ?: @"";
+    NSArray<NSString *> *cdnHosts = @[
+        @"cf-files.nexusmods.com",
+        @"supporter-files.nexusmods.com",
+        @"files.nexusmods.com",
+        @"files.gamebanana.com",
+        @"objects.githubusercontent.com",
+        @"release-assets.githubusercontent.com",
+        @"gcdn.thunderstore.io",
+        @"cdn.modrinth.com"
+    ];
+    for (NSString *cdn in cdnHosts) {
+        if ([host isEqualToString:cdn] || [host hasSuffix:[@"." stringByAppendingString:cdn]]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (void)handoffToMultiStreamDownloaderURL:(NSURL *)downloadURL
+                            suggestedName:(nullable NSString *)suggestedName
+                                  referer:(nullable NSString *)referer {
+    if (!downloadURL || self.handoffInProgress) return;
+    self.handoffInProgress = YES;
+
+    NSString *targetHost = downloadURL.host.lowercaseString ?: @"";
+    BOOL isHTTPS = [downloadURL.scheme.lowercaseString isEqualToString:@"https"];
+    __weak typeof(self) weakSelf = self;
+
+    [self.webView.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+        NSMutableArray<NSString *> *pairs = [NSMutableArray array];
+        NSDate *now = NSDate.date;
+        for (NSHTTPCookie *c in cookies) {
+            if (c.expiresDate && [c.expiresDate compare:now] == NSOrderedAscending) continue;
+            if (c.isSecure && !isHTTPS) continue;
+            NSString *dom = c.domain.lowercaseString ?: @"";
+            if ([dom hasPrefix:@"."]) dom = [dom substringFromIndex:1];
+            BOOL match = [targetHost isEqualToString:dom] || [targetHost hasSuffix:[@"." stringByAppendingString:dom]];
+            if (!match) continue;
+            [pairs addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
+        }
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf) return;
+            LCMHDownloadRequest *req = [LCMHDownloadRequest new];
+            req.url = downloadURL;
+            req.suggestedFileName = suggestedName.length > 0 ? suggestedName : weakSelf.expectedFileName;
+            req.cookieHeader = pairs.count > 0 ? [pairs componentsJoinedByString:@"; "] : nil;
+            req.referer = referer.length > 0 ? referer : weakSelf.initialURL.absoluteString;
+            req.userAgent = weakSelf.cachedUserAgent;
+            req.maxConnections = MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections);
+
+            LCMHDownloadSheetVC *sheet = [[LCMHDownloadSheetVC alloc] initWithDownloadRequest:req modTitle:weakSelf.modTitle];
+            sheet.onDownloadFinished = ^(NSURL *localFileURL, NSString *fileName) {
+                weakSelf.handoffInProgress = NO;
+                void (^cb)(NSURL *, NSString *) = weakSelf.onDownloadCompleted;
+                [weakSelf dismissViewControllerAnimated:YES completion:^{
+                    if (cb) cb(localFileURL, fileName);
+                }];
+            };
+            sheet.onRequestWebFallback = ^(NSURL *fallbackURL) {
+                weakSelf.handoffInProgress = NO;
+                weakSelf.forceWebKitDownloadOnce = YES;
+                [weakSelf.webView loadRequest:[NSURLRequest requestWithURL:fallbackURL]];
+            };
+
+            [weakSelf presentViewController:sheet animated:YES completion:^{
+                // Allow a subsequent click if the user cancels the sheet
+                weakSelf.handoffInProgress = NO;
+            }];
+        });
+    }];
+}
+
 #pragma mark - WKUIDelegate (keep target="_blank" links inside this WebView)
 
 - (nullable WKWebView *)webView:(WKWebView *)webView
@@ -212,17 +311,33 @@
     return nil;
 }
 
-#pragma mark - WKNavigationDelegate (Intercept File Downloads)
+#pragma mark - WKNavigationDelegate (Intercept Direct Links -> Multi-Stream Engine)
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    if (self.cachedUserAgent.length == 0) {
+        __weak typeof(self) weakSelf = self;
+        [webView evaluateJavaScript:@"navigator.userAgent" completionHandler:^(id result, NSError *error) {
+            if ([result isKindOfClass:NSString.class] && [(NSString *)result length] > 0) {
+                weakSelf.cachedUserAgent = (NSString *)result;
+            }
+        }];
+    }
+}
 
 - (void)webView:(WKWebView *)webView
 decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction
 decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
-    if (navigationAction.shouldPerformDownload) {
-        decisionHandler(WKNavigationActionPolicyDownload);
-        return;
-    }
-    NSString *pathExt = navigationAction.request.URL.pathExtension.lowercaseString;
-    if ([@[@"zip", @"rar", @"7z", @"tar", @"gz", @"tgz", @"xz", @"txz", @"pak", @"nro", @"bin"] containsObject:pathExt]) {
+    NSURL *url = navigationAction.request.URL;
+    NSString *method = (navigationAction.request.HTTPMethod ?: @"GET").uppercaseString;
+    BOOL looksLikeDownload = navigationAction.shouldPerformDownload || [self isDirectDownloadURL:url];
+
+    if (looksLikeDownload) {
+        if (!self.forceWebKitDownloadOnce && [method isEqualToString:@"GET"] && url) {
+            decisionHandler(WKNavigationActionPolicyCancel);
+            NSString *sugg = url.lastPathComponent.length > 0 ? url.lastPathComponent : self.expectedFileName;
+            [self handoffToMultiStreamDownloaderURL:url suggestedName:sugg referer:webView.URL.absoluteString];
+            return;
+        }
         decisionHandler(WKNavigationActionPolicyDownload);
         return;
     }
@@ -232,26 +347,44 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
 - (void)webView:(WKWebView *)webView
 decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse
 decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
-    if (!navigationResponse.canShowMIMEType) {
-        decisionHandler(WKNavigationResponsePolicyDownload);
-        return;
-    }
+    BOOL isAttachment = NO;
+    NSString *dispName = nil;
     if ([navigationResponse.response isKindOfClass:NSHTTPURLResponse.class]) {
         NSHTTPURLResponse *http = (NSHTTPURLResponse *)navigationResponse.response;
-        NSString *disp = [http.allHeaderFields[@"Content-Disposition"] lowercaseString];
-        if ([disp containsString:@"attachment"]) {
-            decisionHandler(WKNavigationResponsePolicyDownload);
+        for (NSString *k in http.allHeaderFields) {
+            if ([k.lowercaseString isEqualToString:@"content-disposition"]) {
+                NSString *v = [http.allHeaderFields[k] description];
+                if ([v.lowercaseString containsString:@"attachment"]) {
+                    isAttachment = YES;
+                }
+                dispName = [LCMHDownloader parseFilenameFromContentDisposition:v];
+                break;
+            }
+        }
+    }
+
+    if (!navigationResponse.canShowMIMEType || isAttachment) {
+        NSURL *respURL = navigationResponse.response.URL;
+        if (!self.forceWebKitDownloadOnce && respURL) {
+            decisionHandler(WKNavigationResponsePolicyCancel);
+            NSString *sugg = dispName.length > 0 ? dispName
+                           : (navigationResponse.response.suggestedFilename.length > 0 ? navigationResponse.response.suggestedFilename : self.expectedFileName);
+            [self handoffToMultiStreamDownloaderURL:respURL suggestedName:sugg referer:webView.URL.absoluteString];
             return;
         }
+        decisionHandler(WKNavigationResponsePolicyDownload);
+        return;
     }
     decisionHandler(WKNavigationResponsePolicyAllow);
 }
 
 - (void)webView:(WKWebView *)webView navigationAction:(WKNavigationAction *)navigationAction didBecomeDownload:(WKDownload *)download {
+    self.forceWebKitDownloadOnce = NO;
     [self attachDownload:download];
 }
 
 - (void)webView:(WKWebView *)webView navigationResponse:(WKNavigationResponse *)navigationResponse didBecomeDownload:(WKDownload *)download {
+    self.forceWebKitDownloadOnce = NO;
     [self attachDownload:download];
 }
 
@@ -263,10 +396,10 @@ decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
     self.observingDownloadProgress = YES;
     self.downloadBanner.hidden = NO;
     self.downloadProgress.progress = 0.0f;
-    self.downloadLabel.text = @"已接管下载，正在缓冲…";
+    self.downloadLabel.text = @"浏览器备用通道下载中…";
 }
 
-#pragma mark - WKDownloadDelegate
+#pragma mark - WKDownloadDelegate (Fallback Path Only)
 
 - (void)download:(WKDownload *)download
 decideDestinationUsingResponse:(NSURLResponse *)response

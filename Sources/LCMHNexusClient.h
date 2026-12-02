@@ -10,7 +10,10 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, LCMHWorkshopSource) {
     LCMHWorkshopSourceNexus = 0,
     LCMHWorkshopSourceGameBanana = 1,
-    LCMHWorkshopSourceWebPortals = 2,
+    LCMHWorkshopSourceThunderstore = 2,
+    LCMHWorkshopSourceGitHub = 3,
+    LCMHWorkshopSourceModrinth = 4,
+    LCMHWorkshopSourceWebPortals = 5,
 };
 
 typedef NS_ENUM(NSInteger, LCMHNexusSortMode) {
@@ -45,6 +48,10 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
 @property (nonatomic, copy) NSArray<NSString *> *requiredModNames;
 @property (nonatomic, copy, nullable) NSString *pictureUrl;
 @property (nonatomic, copy, nullable) NSString *profileUrl;
+@property (nonatomic, copy, nullable) NSString *externalId;        // GitHub owner/repo, Modrinth project_id, Thunderstore full_name
+@property (nonatomic, copy, nullable) NSString *directDownloadUrl; // Direct CDN URL (e.g. Thunderstore latest)
+@property (nonatomic, copy, nullable) NSString *latestVersion;
+@property (nonatomic, assign) uint64_t fileSizeBytes;
 @property (nonatomic, assign) NSInteger endorsements;
 @property (nonatomic, assign) NSInteger downloads;
 @property (nonatomic, copy, nullable) NSString *updatedAt;
@@ -118,6 +125,53 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
                           completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files,
                                                NSString * _Nullable fullSummary,
                                                NSError * _Nullable error))completion;
+
+#pragma mark - Thunderstore (Public Direct CDN API)
+- (void)searchThunderstoreCommunitiesWithKeyword:(NSString *)keyword
+                                      completion:(void (^)(NSArray<LCMHNexusGameItem *> * _Nullable games, NSError * _Nullable error))completion;
+
+- (void)fetchThunderstoreModsForCommunity:(NSString *)communitySlug
+                                  keyword:(nullable NSString *)keyword
+                                 sortMode:(LCMHNexusSortMode)sortMode
+                            targetAdapter:(LCMHModAdapterType)adapter
+                                   offset:(NSInteger)offset
+                                    count:(NSInteger)count
+                               completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable mods,
+                                                    NSInteger totalCount,
+                                                    NSError * _Nullable error))completion;
+
+#pragma mark - GitHub Releases (Public Open-Source Mod API)
+- (void)fetchGitHubModsWithQuery:(NSString *)query
+                        sortMode:(LCMHNexusSortMode)sortMode
+                   targetAdapter:(LCMHModAdapterType)adapter
+                            page:(NSInteger)page
+                      completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable mods,
+                                           BOOL hasMore,
+                                           NSError * _Nullable error))completion;
+
+- (void)fetchGitHubFilesForRepoFullName:(NSString *)fullName
+                          targetAdapter:(LCMHModAdapterType)adapter
+                             gameDomain:(nullable NSString *)gameDomain
+                                 gameId:(NSInteger)gameId
+                             completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files,
+                                                  NSError * _Nullable error))completion;
+
+#pragma mark - Modrinth (Public REST API v2)
+- (void)fetchModrinthModsWithQuery:(nullable NSString *)query
+                          sortMode:(LCMHNexusSortMode)sortMode
+                     targetAdapter:(LCMHModAdapterType)adapter
+                            offset:(NSInteger)offset
+                             count:(NSInteger)count
+                        completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable mods,
+                                             NSInteger totalCount,
+                                             NSError * _Nullable error))completion;
+
+- (void)fetchModrinthFilesForProjectId:(NSString *)projectId
+                         targetAdapter:(LCMHModAdapterType)adapter
+                            gameDomain:(nullable NSString *)gameDomain
+                                gameId:(NSInteger)gameId
+                            completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files,
+                                                 NSError * _Nullable error))completion;
 
 #pragma mark - Downloads, Compatibility & Thumbnails
 - (NSURLSessionDownloadTask *)downloadFileFromURL:(NSURL *)url

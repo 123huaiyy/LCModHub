@@ -95,6 +95,8 @@ didFinishDownloadingToURL:(NSURL *)location {
 
 @interface LCMHNexusClient ()
 @property (nonatomic, strong) NSURLSession *apiSession;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *thunderstoreCache;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDate *> *thunderstoreCacheDates;
 #if TARGET_OS_IPHONE
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *thumbCache;
 #endif
@@ -115,13 +117,15 @@ didFinishDownloadingToURL:(NSURL *)location {
     self = [super init];
     if (self) {
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
-        cfg.timeoutIntervalForRequest = 20.0;
+        cfg.timeoutIntervalForRequest = 25.0;
         cfg.timeoutIntervalForResource = 60.0;
         cfg.HTTPAdditionalHeaders = @{
             @"User-Agent": [NSString stringWithFormat:@"LCModHub/%@ (iOS)", LCMHVersionString],
             @"Accept": @"application/json"
         };
         _apiSession = [NSURLSession sessionWithConfiguration:cfg];
+        _thunderstoreCache = [NSMutableDictionary dictionary];
+        _thunderstoreCacheDates = [NSMutableDictionary dictionary];
 
 #if TARGET_OS_IPHONE
         _thumbCache = [NSCache new];
@@ -860,6 +864,377 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
                 if (f.fileId > 0 && f.directDownloadUrl.length > 0) [files addObject:f];
             }
             completion(files, desc.length ? desc : nil, nil);
+        });
+    }] resume];
+}
+
+#pragma mark - Thunderstore (Public Direct CDN API)
+
+- (void)searchThunderstoreCommunitiesWithKeyword:(NSString *)keyword
+                                      completion:(void (^)(NSArray<LCMHNexusGameItem *> * _Nullable, NSError * _Nullable))completion {
+    NSString *trimmed = [keyword stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *enc = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
+    NSString *urlStr = [NSString stringWithFormat:@"https://thunderstore.io/api/cyberstorm/community/?page=1&search=%@", enc];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], nil); return; }
+
+    [[self.apiSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err || !data) {
+                completion(nil, err ?: [NSError errorWithDomain:@"LCMHTS" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无法连接 Thunderstore"}]);
+                return;
+            }
+            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSArray *recs = [json[@"results"] isKindOfClass:NSArray.class] ? json[@"results"] : @[];
+            NSMutableArray<LCMHNexusGameItem *> *out = [NSMutableArray array];
+            for (id obj in recs) {
+                if (![obj isKindOfClass:NSDictionary.class]) continue;
+                LCMHNexusGameItem *g = [LCMHNexusGameItem new];
+                g.source = LCMHWorkshopSourceThunderstore;
+                g.domainName = LCMHNexusStr(obj[@"identifier"]);
+                g.name = LCMHNexusStr(obj[@"name"]);
+                g.modCount = [obj[@"total_package_count"] integerValue];
+                if (g.domainName.length > 0 && g.name.length > 0) [out addObject:g];
+            }
+            completion(out, nil);
+        });
+    }] resume];
+}
+
+- (void)sliceThunderstoreRawArray:(NSArray *)raw
+                    communitySlug:(NSString *)slug
+                          keyword:(nullable NSString *)keyword
+                         sortMode:(LCMHNexusSortMode)sortMode
+                    targetAdapter:(LCMHModAdapterType)adapter
+                           offset:(NSInteger)offset
+                            count:(NSInteger)count
+                       completion:(void (^)(NSArray<LCMHNexusModItem *> *, NSInteger, NSError * _Nullable))completion {
+    NSString *kwLow = [keyword stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    NSMutableArray<LCMHNexusModItem *> *matched = [NSMutableArray array];
+
+    for (id obj in raw) {
+        if (![obj isKindOfClass:NSDictionary.class]) continue;
+        if ([obj[@"is_deprecated"] boolValue]) continue;
+        NSString *name = LCMHNexusStr(obj[@"name"]);
+        NSString *owner = LCMHNexusStr(obj[@"owner"]);
+        NSArray *vers = [obj[@"versions"] isKindOfClass:NSArray.class] ? obj[@"versions"] : nil;
+        NSDictionary *latest = [vers.firstObject isKindOfClass:NSDictionary.class] ? vers.firstObject : nil;
+        if (!latest) continue;
+        NSString *desc = LCMHNexusStr(latest[@"description"]);
+        if (kwLow.length > 0) {
+            if (![name.lowercaseString containsString:kwLow] &&
+                ![owner.lowercaseString containsString:kwLow] &&
+                ![desc.lowercaseString containsString:kwLow]) {
+                continue;
+            }
+        }
+        LCMHNexusModItem *m = [LCMHNexusModItem new];
+        m.source = LCMHWorkshopSourceThunderstore;
+        m.externalId = LCMHNexusStr(obj[@"full_name"]);
+        m.gameDomain = slug;
+        m.name = name;
+        m.author = owner.length ? owner : @"Thunderstore";
+        m.summary = desc;
+        m.profileUrl = LCMHNexusStr(obj[@"package_url"]);
+        m.pictureUrl = LCMHNexusStr(latest[@"icon"]);
+        m.directDownloadUrl = LCMHNexusStr(latest[@"download_url"]);
+        m.latestVersion = LCMHNexusStr(latest[@"version_number"]);
+        m.fileSizeBytes = [latest[@"file_size"] unsignedLongLongValue];
+        m.endorsements = [obj[@"rating_score"] integerValue];
+        m.downloads = [latest[@"downloads"] integerValue];
+        m.updatedAt = LCMHNexusStr(obj[@"date_updated"]);
+        NSArray *cats = [obj[@"categories"] isKindOfClass:NSArray.class] ? obj[@"categories"] : nil;
+        m.categoryName = cats.count > 0 ? LCMHNexusStr(cats.firstObject) : @"Thunderstore";
+        [LCMHNexusClient evaluateCompatibilityForMod:m targetAdapter:adapter];
+        if (m.directDownloadUrl.length > 0) [matched addObject:m];
+    }
+
+    [matched sortUsingComparator:^NSComparisonResult(LCMHNexusModItem *a, LCMHNexusModItem *b) {
+        if (sortMode == LCMHNexusSortUpdated) {
+            return [(b.updatedAt ?: @"") compare:(a.updatedAt ?: @"")];
+        } else if (sortMode == LCMHNexusSortDownloads) {
+            if (a.downloads != b.downloads) return a.downloads > b.downloads ? NSOrderedAscending : NSOrderedDescending;
+        } else {
+            if (a.endorsements != b.endorsements) return a.endorsements > b.endorsements ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return a.downloads > b.downloads ? NSOrderedAscending : NSOrderedDescending;
+    }];
+
+    NSInteger total = (NSInteger)matched.count;
+    NSInteger start = MAX(0, offset);
+    if (start >= total) {
+        completion(@[], total, nil);
+        return;
+    }
+    NSInteger len = MIN(MAX(1, count), total - start);
+    NSArray<LCMHNexusModItem *> *slice = [matched subarrayWithRange:NSMakeRange((NSUInteger)start, (NSUInteger)len)];
+    completion(slice, total, nil);
+}
+
+- (void)fetchThunderstoreModsForCommunity:(NSString *)communitySlug
+                                  keyword:(nullable NSString *)keyword
+                                 sortMode:(LCMHNexusSortMode)sortMode
+                            targetAdapter:(LCMHModAdapterType)adapter
+                                   offset:(NSInteger)offset
+                                    count:(NSInteger)count
+                               completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable, NSInteger, NSError * _Nullable))completion {
+    if (communitySlug.length == 0) { completion(@[], 0, nil); return; }
+
+    NSArray *cached = self.thunderstoreCache[communitySlug];
+    NSDate *cachedAt = self.thunderstoreCacheDates[communitySlug];
+    if (cached && cachedAt && -[cachedAt timeIntervalSinceNow] < 600.0) {
+        [self sliceThunderstoreRawArray:cached communitySlug:communitySlug keyword:keyword sortMode:sortMode targetAdapter:adapter offset:offset count:count completion:completion];
+        return;
+    }
+
+    NSString *urlStr = [NSString stringWithFormat:@"https://thunderstore.io/c/%@/api/v1/package/", communitySlug];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], 0, nil); return; }
+
+    [[self.apiSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (err || !data) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, 0, err ?: [NSError errorWithDomain:@"LCMHTS" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无法连接 Thunderstore"}]);
+                });
+                return;
+            }
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if (![json isKindOfClass:NSArray.class]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    completion(nil, 0, [NSError errorWithDomain:@"LCMHTS" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"该 Thunderstore 专区暂无公开 Mod 列表，可点击上方切换其他专区。"}]);
+                });
+                return;
+            }
+            NSArray *arr = (NSArray *)json;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.thunderstoreCache[communitySlug] = arr;
+                self.thunderstoreCacheDates[communitySlug] = NSDate.date;
+                [self sliceThunderstoreRawArray:arr communitySlug:communitySlug keyword:keyword sortMode:sortMode targetAdapter:adapter offset:offset count:count completion:completion];
+            });
+        });
+    }] resume];
+}
+
+#pragma mark - GitHub Releases (Public Open-Source Mod API)
+
+- (void)fetchGitHubModsWithQuery:(NSString *)query
+                        sortMode:(LCMHNexusSortMode)sortMode
+                   targetAdapter:(LCMHModAdapterType)adapter
+                            page:(NSInteger)page
+                      completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable, BOOL, NSError * _Nullable))completion {
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (trimmed.length == 0) trimmed = @"game mod";
+    NSString *enc = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"mod";
+    NSString *sortStr = (sortMode == LCMHNexusSortUpdated) ? @"updated" : @"stars";
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.github.com/search/repositories?q=%@&sort=%@&order=desc&per_page=20&page=%ld",
+                        enc, sortStr, (long)MAX(1, page)];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], NO, nil); return; }
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+
+    [[self.apiSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err || !data) {
+                completion(nil, NO, err ?: [NSError errorWithDomain:@"LCMHGH" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无法连接 GitHub API"}]);
+                return;
+            }
+            NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
+            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if (http.statusCode == 403) {
+                completion(nil, NO, [NSError errorWithDomain:@"LCMHGH" code:403 userInfo:@{NSLocalizedDescriptionKey: @"GitHub 匿名查询频率暂时受限，请稍等 1 分钟再试，或切到「全网站点 → GitHub 网页搜索」。"}]);
+                return;
+            }
+            NSArray *recs = [json[@"items"] isKindOfClass:NSArray.class] ? json[@"items"] : @[];
+            NSMutableArray<LCMHNexusModItem *> *out = [NSMutableArray array];
+            for (id obj in recs) {
+                if (![obj isKindOfClass:NSDictionary.class]) continue;
+                LCMHNexusModItem *m = [LCMHNexusModItem new];
+                m.source = LCMHWorkshopSourceGitHub;
+                m.modId = [obj[@"id"] integerValue];
+                m.externalId = LCMHNexusStr(obj[@"full_name"]);
+                m.gameDomain = @"github";
+                m.name = LCMHNexusStr(obj[@"name"]);
+                m.summary = LCMHNexusStr(obj[@"description"]);
+                NSDictionary *owner = [obj[@"owner"] isKindOfClass:NSDictionary.class] ? obj[@"owner"] : nil;
+                m.author = owner ? LCMHNexusStr(owner[@"login"]) : @"GitHub";
+                m.pictureUrl = owner ? LCMHNexusStr(owner[@"avatar_url"]) : nil;
+                m.profileUrl = LCMHNexusStr(obj[@"html_url"]);
+                m.endorsements = [obj[@"stargazers_count"] integerValue];
+                m.downloads = [obj[@"forks_count"] integerValue];
+                m.updatedAt = LCMHNexusStr(obj[@"updated_at"]);
+                m.categoryName = @"GitHub Release";
+                [LCMHNexusClient evaluateCompatibilityForMod:m targetAdapter:adapter];
+                if (m.externalId.length > 0) [out addObject:m];
+            }
+            completion(out, recs.count >= 20, nil);
+        });
+    }] resume];
+}
+
+- (void)fetchGitHubFilesForRepoFullName:(NSString *)fullName
+                          targetAdapter:(LCMHModAdapterType)adapter
+                             gameDomain:(nullable NSString *)gameDomain
+                                 gameId:(NSInteger)gameId
+                             completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable, NSError * _Nullable))completion {
+    if (fullName.length == 0) { completion(@[], nil); return; }
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases?per_page=10", fullName];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], nil); return; }
+
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url];
+    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+
+    [[self.apiSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err || !data) {
+                completion(nil, err ?: [NSError errorWithDomain:@"LCMHGH" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"获取 GitHub Releases 失败"}]);
+                return;
+            }
+            NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
+            if (http.statusCode == 403) {
+                completion(nil, [NSError errorWithDomain:@"LCMHGH" code:403 userInfo:@{NSLocalizedDescriptionKey: @"GitHub 匿名限流，请点右上角「网页打开」进入 Releases 页直接点击下载（自动加速接管）！"}]);
+                return;
+            }
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSArray *rels = [json isKindOfClass:NSArray.class] ? (NSArray *)json : @[];
+            NSMutableArray<LCMHNexusModFile *> *files = [NSMutableArray array];
+            NSInteger fid = 1;
+            for (id rel in rels) {
+                if (![rel isKindOfClass:NSDictionary.class]) continue;
+                NSString *tag = LCMHNexusStr(rel[@"tag_name"]);
+                NSArray *assets = [rel[@"assets"] isKindOfClass:NSArray.class] ? rel[@"assets"] : @[];
+                for (id a in assets) {
+                    if (![a isKindOfClass:NSDictionary.class]) continue;
+                    NSString *dl = LCMHNexusStr(a[@"browser_download_url"]);
+                    NSString *nm = LCMHNexusStr(a[@"name"]);
+                    if (dl.length == 0 || nm.length == 0) continue;
+                    LCMHNexusModFile *f = [LCMHNexusModFile new];
+                    f.fileId = [a[@"id"] integerValue] ?: fid++;
+                    f.name = nm;
+                    f.uri = nm;
+                    f.version = tag.length ? tag : @"Release";
+                    f.category = (files.count == 0) ? @"MAIN" : @"OPTIONAL";
+                    f.directDownloadUrl = dl;
+                    f.sizeInBytes = [a[@"size"] unsignedLongLongValue];
+                    [LCMHNexusClient evaluateCompatibilityForFile:f targetAdapter:adapter gameDomain:gameDomain gameId:gameId source:LCMHWorkshopSourceGitHub];
+                    [files addObject:f];
+                }
+                if (assets.count == 0) {
+                    NSString *zb = LCMHNexusStr(rel[@"zipball_url"]);
+                    if (zb.length > 0) {
+                        LCMHNexusModFile *f = [LCMHNexusModFile new];
+                        f.fileId = fid++;
+                        f.name = [NSString stringWithFormat:@"%@-source.zip", tag.length ? tag : @"release"];
+                        f.uri = f.name;
+                        f.version = tag.length ? tag : @"Source";
+                        f.category = @"OPTIONAL";
+                        f.directDownloadUrl = zb;
+                        [LCMHNexusClient evaluateCompatibilityForFile:f targetAdapter:adapter gameDomain:gameDomain gameId:gameId source:LCMHWorkshopSourceGitHub];
+                        [files addObject:f];
+                    }
+                }
+            }
+            completion(files, nil);
+        });
+    }] resume];
+}
+
+#pragma mark - Modrinth (Public REST API v2)
+
+- (void)fetchModrinthModsWithQuery:(nullable NSString *)query
+                          sortMode:(LCMHNexusSortMode)sortMode
+                     targetAdapter:(LCMHModAdapterType)adapter
+                            offset:(NSInteger)offset
+                             count:(NSInteger)count
+                        completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable, NSInteger, NSError * _Nullable))completion {
+    NSString *trimmed = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *enc = [trimmed stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
+    NSString *idx = (sortMode == LCMHNexusSortUpdated) ? @"updated"
+                  : (sortMode == LCMHNexusSortDownloads) ? @"downloads"
+                  : @"follows";
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.modrinth.com/v2/search?query=%@&index=%@&limit=%ld&offset=%ld",
+                        enc, idx, (long)MAX(1, MIN(count, 40)), (long)MAX(0, offset)];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], 0, nil); return; }
+
+    [[self.apiSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err || !data) {
+                completion(nil, 0, err ?: [NSError errorWithDomain:@"LCMHMR" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无法连接 Modrinth"}]);
+                return;
+            }
+            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSInteger total = [json[@"total_hits"] integerValue];
+            NSArray *hits = [json[@"hits"] isKindOfClass:NSArray.class] ? json[@"hits"] : @[];
+            NSMutableArray<LCMHNexusModItem *> *out = [NSMutableArray array];
+            for (id obj in hits) {
+                if (![obj isKindOfClass:NSDictionary.class]) continue;
+                LCMHNexusModItem *m = [LCMHNexusModItem new];
+                m.source = LCMHWorkshopSourceModrinth;
+                m.externalId = LCMHNexusStr(obj[@"project_id"]);
+                m.gameDomain = @"modrinth";
+                m.name = LCMHNexusStr(obj[@"title"]);
+                m.summary = LCMHNexusStr(obj[@"description"]);
+                m.author = LCMHNexusStr(obj[@"author"]);
+                m.pictureUrl = LCMHNexusStr(obj[@"icon_url"]);
+                NSString *slug = LCMHNexusStr(obj[@"slug"]);
+                m.profileUrl = slug.length ? [NSString stringWithFormat:@"https://modrinth.com/mod/%@", slug] : @"https://modrinth.com/";
+                m.endorsements = [obj[@"follows"] integerValue];
+                m.downloads = [obj[@"downloads"] integerValue];
+                m.categoryName = LCMHNexusStr(obj[@"project_type"]).length ? LCMHNexusStr(obj[@"project_type"]) : @"Modrinth";
+                [LCMHNexusClient evaluateCompatibilityForMod:m targetAdapter:adapter];
+                if (m.externalId.length > 0) [out addObject:m];
+            }
+            completion(out, total, nil);
+        });
+    }] resume];
+}
+
+- (void)fetchModrinthFilesForProjectId:(NSString *)projectId
+                         targetAdapter:(LCMHModAdapterType)adapter
+                            gameDomain:(nullable NSString *)gameDomain
+                                gameId:(NSInteger)gameId
+                            completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable, NSError * _Nullable))completion {
+    if (projectId.length == 0) { completion(@[], nil); return; }
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.modrinth.com/v2/project/%@/version", projectId];
+    NSURL *url = [NSURL URLWithString:urlStr];
+    if (!url) { completion(@[], nil); return; }
+
+    [[self.apiSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (err || !data) {
+                completion(nil, err ?: [NSError errorWithDomain:@"LCMHMR" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"获取 Modrinth 文件列表失败"}]);
+                return;
+            }
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSArray *vers = [json isKindOfClass:NSArray.class] ? (NSArray *)json : @[];
+            NSMutableArray<LCMHNexusModFile *> *files = [NSMutableArray array];
+            NSInteger fid = 1;
+            NSUInteger cap = MIN(vers.count, (NSUInteger)25);
+            for (NSUInteger i = 0; i < cap; i++) {
+                NSDictionary *v = [vers[i] isKindOfClass:NSDictionary.class] ? vers[i] : nil;
+                if (!v) continue;
+                NSArray *vfiles = [v[@"files"] isKindOfClass:NSArray.class] ? v[@"files"] : nil;
+                NSDictionary *f0 = [vfiles.firstObject isKindOfClass:NSDictionary.class] ? vfiles.firstObject : nil;
+                if (!f0) continue;
+                NSString *dl = LCMHNexusStr(f0[@"url"]);
+                NSString *fn = LCMHNexusStr(f0[@"filename"]);
+                if (dl.length == 0 || fn.length == 0) continue;
+                LCMHNexusModFile *f = [LCMHNexusModFile new];
+                f.fileId = fid++;
+                f.name = fn;
+                f.uri = fn;
+                f.version = LCMHNexusStr(v[@"version_number"]);
+                f.category = (i == 0) ? @"MAIN" : @"OLD_VERSION";
+                f.directDownloadUrl = dl;
+                f.sizeInBytes = [f0[@"size"] unsignedLongLongValue];
+                [LCMHNexusClient evaluateCompatibilityForFile:f targetAdapter:adapter gameDomain:gameDomain gameId:gameId source:LCMHWorkshopSourceModrinth];
+                [files addObject:f];
+            }
+            completion(files, nil);
         });
     }] resume];
 }

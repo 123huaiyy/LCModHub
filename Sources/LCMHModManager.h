@@ -29,6 +29,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) NSInteger nexusGameId;
 @property (nonatomic, assign) NSInteger gameBananaGameId;
 @property (nonatomic, copy, nullable) NSString *gameBananaGameName;
+@property (nonatomic, copy, nullable) NSString *thunderstoreSlug;
+@property (nonatomic, copy, nullable) NSString *thunderstoreName;
 @property (nonatomic, copy, nullable) NSString *customModSubdir;
 @property (nonatomic, assign) NSInteger adapterOverride; // -1 = auto, else LCMHModAdapterType
 - (NSDictionary *)toDictionary;
@@ -43,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *nexusApiKey;
 @property (nonatomic, assign) NSInteger mhrisePatchIndex;      // 0 = auto detect, else 2..99
 @property (nonatomic, assign) BOOL mhriseUseDeflate;           // Default NO (faster load on iOS)
+@property (nonatomic, assign) NSUInteger downloaderMaxConnections; // Default 6 (1/4/6/8)
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, NSString *> *> *customPortalBookmarks;
 @property (nonatomic, assign) BOOL floatingButtonHidden;
 @property (nonatomic, assign) double floatingButtonNormX;      // 0..1
 @property (nonatomic, assign) double floatingButtonNormY;      // 0..1
@@ -58,6 +62,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSInteger)effectiveNexusGameIdForGame:(LCMHGameEntry *)game;
 - (NSInteger)effectiveGameBananaIdForGame:(LCMHGameEntry *)game;
 - (nullable NSString *)effectiveGameBananaNameForGame:(LCMHGameEntry *)game;
+- (nullable NSString *)effectiveThunderstoreSlugForGame:(LCMHGameEntry *)game;
+- (nullable NSString *)effectiveThunderstoreNameForGame:(LCMHGameEntry *)game;
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game;
 - (nullable NSURL *)effectiveModTargetURLForGame:(LCMHGameEntry *)game;
 

@@ -3,12 +3,18 @@
 #import "../Sources/LCMHZipArchive.h"
 #import "../Sources/LCMHREEngineConverter.h"
 #import "../Sources/LCMHEventQuestUnlocker.h"
+#import "../Sources/LCMHDownloader.h"
 #import "../Sources/LCMHNexusClient.h"
 #import <zlib.h>
+#include <arpa/inet.h>
 #include <assert.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 static inline uint32_t t_rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -399,9 +405,200 @@ static void TestCompatibilityEngine(void) {
     printf("  [PASS] Smart Compatibility Engine (FirstNatives PAK bypass + C# Harmony/.dll relaxation + Luau safe)\n");
 }
 
+static atomic_int gTestSrvStop = 0;
+static atomic_int gTestRangeReqCounter = 0;
+static atomic_int gTestInjected503 = 0;
+static atomic_int gTestInjectedShortDrop = 0;
+
+static void WriteAllFd(int fd, const void *buf, size_t len) {
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t done = 0;
+    while (done < len) {
+        ssize_t w = send(fd, p + done, len - done, 0);
+        if (w <= 0) break;
+        done += (size_t)w;
+    }
+}
+
+static void TestMultiStreamDownloader(NSURL *tmpDir) {
+    signal(SIGPIPE, SIG_IGN);
+
+    // 1. Header parser tests
+    assert([[LCMHDownloader parseFilenameFromContentDisposition:@"attachment; filename=\"Diana_Silverwolf.zip\""] isEqualToString:@"Diana_Silverwolf.zip"]);
+    assert([[LCMHDownloader parseFilenameFromContentDisposition:@"attachment; filename*=UTF-8''JP%20-%20Diana.rar"] isEqualToString:@"JP - Diana.rar"]);
+    assert([LCMHDownloader parseTotalLengthFromContentRange:@"bytes 0-0/25899827"] == 25899827);
+    assert([LCMHDownloader parseTotalLengthFromContentRange:@"bytes 0-100/*"] == -1);
+
+    // 2. Build deterministic 2.5 MB test payload for Range server + 600 KB payload for 200-only server
+    const size_t rangeSize = 2560 * 1024; // 2.5 MB -> 5 chunks of 512 KB across 6 threads
+    NSMutableData *rangePayload = [NSMutableData dataWithLength:rangeSize];
+    uint8_t *rb = (uint8_t *)rangePayload.mutableBytes;
+    uint32_t s = 0xDEADBEEFU;
+    for (size_t i = 0; i < rangeSize; i++) {
+        s = s * 1664525U + 1013904223U;
+        rb[i] = (uint8_t)(s >> 24);
+    }
+
+    const size_t singleSize = 600 * 1024;
+    NSData *singlePayload = [rangePayload subdataWithRange:NSMakeRange(0, singleSize)];
+
+    // 3. Spin up real localhost HTTP/1.1 test server on ephemeral port
+    int srvFd = socket(AF_INET, SOCK_STREAM, 0);
+    assert(srvFd >= 0);
+    int yes = 1;
+    setsockopt(srvFd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    assert(bind(srvFd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+    assert(listen(srvFd, 32) == 0);
+    socklen_t addrLen = sizeof(addr);
+    assert(getsockname(srvFd, (struct sockaddr *)&addr, &addrLen) == 0);
+    uint16_t port = ntohs(addr.sin_port);
+    assert(port > 0);
+
+    atomic_store(&gTestSrvStop, 0);
+    atomic_store(&gTestRangeReqCounter, 0);
+    atomic_store(&gTestInjected503, 0);
+    atomic_store(&gTestInjectedShortDrop, 0);
+
+    dispatch_queue_t srvQueue = dispatch_queue_create("com.lcmodhub.test.http", DISPATCH_QUEUE_CONCURRENT);
+    dispatch_async(srvQueue, ^{
+        while (!atomic_load(&gTestSrvStop)) {
+            int cfd = accept(srvFd, NULL, NULL);
+            if (cfd < 0) break;
+            dispatch_async(srvQueue, ^{
+                char reqBuf[4096];
+                ssize_t n = recv(cfd, reqBuf, sizeof(reqBuf) - 1, 0);
+                if (n <= 0) { close(cfd); return; }
+                reqBuf[n] = '\0';
+                NSString *reqStr = [NSString stringWithUTF8String:reqBuf] ?: @"";
+                BOOL isSingle = [reqStr containsString:@"GET /single.zip"];
+
+                if (isSingle) {
+                    NSString *hdr = [NSString stringWithFormat:
+                        @"HTTP/1.1 200 OK\r\n"
+                        @"Content-Type: application/zip\r\n"
+                        @"Content-Length: %zu\r\n"
+                        @"Content-Disposition: attachment; filename=\"FallbackSingle.zip\"\r\n"
+                        @"Connection: close\r\n\r\n", singlePayload.length];
+                    NSData *hd = [hdr dataUsingEncoding:NSUTF8StringEncoding];
+                    WriteAllFd(cfd, hd.bytes, hd.length);
+                    WriteAllFd(cfd, singlePayload.bytes, singlePayload.length);
+                    close(cfd);
+                    return;
+                }
+
+                // Parse Range: bytes=start-end
+                long long rStart = 0, rEnd = (long long)rangePayload.length - 1;
+                NSRange rr = [reqStr rangeOfString:@"Range: bytes=" options:NSCaseInsensitiveSearch];
+                if (rr.location != NSNotFound) {
+                    NSString *after = [reqStr substringFromIndex:NSMaxRange(rr)];
+                    NSRange eol = [after rangeOfString:@"\r\n"];
+                    NSString *spec = (eol.location != NSNotFound) ? [after substringToIndex:eol.location] : after;
+                    NSArray<NSString *> *parts = [spec componentsSeparatedByString:@"-"];
+                    if (parts.count == 2) {
+                        rStart = [parts[0] longLongValue];
+                        if (parts[1].length > 0) rEnd = [parts[1] longLongValue];
+                    }
+                }
+                if (rEnd >= (long long)rangePayload.length) rEnd = (long long)rangePayload.length - 1;
+                size_t sliceLen = (size_t)(rEnd - rStart + 1);
+
+                // Inject real-world faults on chunk requests (not the 1-byte probe):
+                int reqNo = atomic_fetch_add(&gTestRangeReqCounter, 1);
+                if (sliceLen > 1 && reqNo == 2 && atomic_exchange(&gTestInjected503, 1) == 0) {
+                    const char *resp503 = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    WriteAllFd(cfd, resp503, strlen(resp503));
+                    close(cfd);
+                    return;
+                }
+                BOOL dropHalf = (sliceLen > 8192 && reqNo == 3 && atomic_exchange(&gTestInjectedShortDrop, 1) == 0);
+
+                NSString *hdr = [NSString stringWithFormat:
+                    @"HTTP/1.1 206 Partial Content\r\n"
+                    @"Content-Type: application/octet-stream\r\n"
+                    @"Accept-Ranges: bytes\r\n"
+                    @"Content-Range: bytes %lld-%lld/%zu\r\n"
+                    @"Content-Length: %zu\r\n"
+                    @"Content-Disposition: attachment; filename=\"Diana_Silverwolf.zip\"\r\n"
+                    @"Connection: close\r\n\r\n", rStart, rEnd, rangePayload.length, sliceLen];
+                NSData *hd = [hdr dataUsingEncoding:NSUTF8StringEncoding];
+                WriteAllFd(cfd, hd.bytes, hd.length);
+                size_t sendLen = dropHalf ? (sliceLen / 2) : sliceLen;
+                WriteAllFd(cfd, (const uint8_t *)rangePayload.bytes + rStart, sendLen);
+                close(cfd);
+            });
+        }
+    });
+
+    // 4. Test 6-thread Range download with injected 503 + mid-chunk socket drop!
+    NSURL *destRange = [tmpDir URLByAppendingPathComponent:@"downloaded_range.zip"];
+    LCMHDownloadRequest *req1 = [LCMHDownloadRequest new];
+    req1.url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/range.zip", port]];
+    req1.maxConnections = 6;
+    req1.destinationURL = destRange;
+
+    __block BOOL done1 = NO;
+    __block BOOL sawMultiStream = NO;
+    __block NSURL *outURL1 = nil;
+    __block NSString *outName1 = nil;
+    __block NSError *outErr1 = nil;
+    [[LCMHDownloader sharedDownloader] startDownloadWithRequest:req1 progress:^(LCMHDownloadProgress *p) {
+        if (p.supportsMultiStream) sawMultiStream = YES;
+    } completion:^(NSURL *localFileURL, NSString *fileName, NSError *error) {
+        outURL1 = localFileURL;
+        outName1 = fileName;
+        outErr1 = error;
+        done1 = YES;
+    }];
+
+    NSDate *deadline1 = [NSDate dateWithTimeIntervalSinceNow:30.0];
+    while (!done1 && [deadline1 timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    assert(done1 && outErr1 == nil && outURL1 != nil);
+    assert(sawMultiStream);
+    assert([outName1 isEqualToString:@"Diana_Silverwolf.zip"]);
+    assert([[NSData dataWithContentsOfURL:outURL1] isEqualToData:rangePayload]);
+
+    // 5. Test 200-OK non-Range fallback server
+    NSURL *destSingle = [tmpDir URLByAppendingPathComponent:@"downloaded_single.zip"];
+    LCMHDownloadRequest *req2 = [LCMHDownloadRequest new];
+    req2.url = [NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%u/single.zip", port]];
+    req2.maxConnections = 6;
+    req2.destinationURL = destSingle;
+
+    __block BOOL done2 = NO;
+    __block NSURL *outURL2 = nil;
+    __block NSString *outName2 = nil;
+    __block NSError *outErr2 = nil;
+    [[LCMHDownloader sharedDownloader] startDownloadWithRequest:req2 progress:nil completion:^(NSURL *localFileURL, NSString *fileName, NSError *error) {
+        outURL2 = localFileURL;
+        outName2 = fileName;
+        outErr2 = error;
+        done2 = YES;
+    }];
+
+    NSDate *deadline2 = [NSDate dateWithTimeIntervalSinceNow:20.0];
+    while (!done2 && [deadline2 timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+    assert(done2 && outErr2 == nil && outURL2 != nil);
+    assert([outName2 isEqualToString:@"FallbackSingle.zip"]);
+    assert([[NSData dataWithContentsOfURL:outURL2] isEqualToData:singlePayload]);
+
+    atomic_store(&gTestSrvStop, 1);
+    shutdown(srvFd, SHUT_RDWR);
+    close(srvFd);
+    printf("  [PASS] Motrix-style Multi-Stream Downloader (6-thread 206 Range + 503 backoff + mid-chunk micro-resume + 200 fallback)\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.1.1 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.2.0 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -409,6 +606,7 @@ int main(int argc, const char * argv[]) {
 
         TestUniversalArchives(tmpDir);
         TestCompatibilityEngine();
+        TestMultiStreamDownloader(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -418,7 +616,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.1.1 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.2.0 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

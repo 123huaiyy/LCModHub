@@ -48,22 +48,22 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.md <<EOF
-          ## LCModHub ${TAG}（修复 iOS 解压路径误报 + FirstNatives 降级 + C# 托管 Mod 放宽判定）
+          ## LCModHub ${TAG}（内置类 Motrix 多线程下载引擎 + 全网 Mod 站大一统）
 
-          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，保持 100% Apple 系统库依赖、零方法交换、严格宿主守护）。
+          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，仍保持 100% Apple 系统库依赖、零方法交换、严格宿主守护）。
 
-          ### 本版修复与升级 (${TAG})
-          - **修复真机 iOS 解压误报「输出路径逃逸保护触发」的关键 Bug**：
-            - 根因：iOS \`NSTemporaryDirectory()\` 返回 \`/private/var/...\`，\`URLByStandardizingPath\` 会对已存在的解压根目录剥离 \`/private\` 却不对尚未创建的目标文件剥离，导致前缀比对误触发路径逃逸保护。
-            - 修复：引入基于 POSIX \`realpath()\` 的规范路径解析，同时保留完整 Zip-Slip 与符号链接逃逸防护，并同步加固 \`LCMHModManager\` 与 \`LCMHREEngineConverter\` 的目录枚举，且新增 \`/private/tmp\` 与符号链接 \`/tmp\` 双路径宿主单元测试回归验证。
-          - **MHRise \`FirstNatives\` 单独降级为「🟡 仅PC需·转PAK绕过」**：
-            - 仅依赖 \`FirstNatives\` 加载松散文件的外观/武器/贴图 Mod 不再误判红牌，也不会被「🟢 隐藏不可用」过滤；下载松散/Fluffy 版后由 LCModHub 自动转 Switch \`.tex.28\` 并打包 \`KPKA .pak\` 即可绕过生效（同时依赖 \`REFramework\` / Lua 的脚本 Mod 仍精准标红）。
-          - **边缘世界 / 杀戮尖塔 2 / 星露谷 / 空洞骑士 放宽 \`Harmony\` 与托管 \`.dll\` 红牌判定**：
-            - 针对 \`.NET\` / Mono / Godot C# 架构的 iOS JIT 游戏，将 \`Harmony\` / \`SMAPI\` / \`HugsLib\` / \`BaseLib\` 及托管 \`.dll\` 降级为「🟡 C#托管·需JIT」（不再误判不可用），支持 Godot \`.pck\` 绿标，同时保留对 \`.exe\` / \`Trainer\` / \`ReShade\` 等 Windows 原生程序的红牌拦截；顺带修复文件名含 \`Luau\` 等英文单词误命中 \`lua\` 的问题。
-          - **卡片徽章自适应防截断 + 空间名称自动匹配加固**（支持 \`Slay the Spire 2\` / \`STS2\` / \`Hollow Knight\` 带空格名称自动匹配）。
+          ### 本版重磅升级 (${TAG})
+          - **⚡ 内置类 Motrix（aria2）多线程分片下载引擎（彻底告别单线程超时中断）**：
+            - **网页自动抓直链转交**：在内置浏览器点击下载（N网 Slow Download / 3DM / 游侠 / 9DM / 香蕉网 / GBAtemp / ModDB / CurseForge / mod.io 等）后，自动提取真实 CDN 直链 + 登录 Cookie + UA + Referer，立刻转交给内置多线程下载器（取代容易超时的单线程 \`WKDownload\`）；遇罕见一次性令牌时一键回退浏览器备用通道。
+            - **多线程并发 + 节点波动微断点续传**：默认 **6 线程并发分片**（设置页支持自由切换 1 / 4 / 6 / 8 线程），直写磁盘零内存峰值；遇 429/503 限流自动降速重试，单分片超时断连仅从当前已写字节精确续传，不再重头下！
+            - **类 Motrix 实时下载卡片**：实时显示网速（MB/s）、活跃线程数、剩余时间 ETA、**暂停 / 断点继续**，以及 **「📋 复制直链」**（也可直接粘贴到电脑 Motrix），并在「全网站点」顶部支持 **「⚡ 粘贴直链立即多线程下载」**。
+          - **🌐 全网主流 Mod 站大一统接入**：
+            - **免登录原生直下源（0 跳页一键多线程直下）**：除原有 **N网 (NexusMods)** 与 **香蕉网 (GameBanana)** 外，全新原生接入 **🐙 GitHub Releases**（按当前游戏直搜开源 Mod/汉化/补丁）、**⚡ Thunderstore**（含全站专区搜索与缓存）、**🧩 Modrinth**！
+            - **全网站点大全（持久登录态 + 全站自动抓直链加速解压）**：整合 **3DM Mod 站**、**游侠网补丁站**、**9DM 论坛**、**GBAtemp（Switch RomFS/怪猎/金手指）**、**ModDB**、**CurseForge**、**mod.io**、**Thunderstore / Modrinth / GitHub 网页版**，并新增 **⭐ 我的常用站点收藏夹**（支持自由添加与左滑删除）。
+          - **完整继承 v1.1.1 修复**：iOS \`realpath\` 解压防误报、MHRise \`FirstNatives\` 降级「🟡 仅PC需·转PAK绕过」、边缘世界 / 杀戮尖塔 2 / 星露谷 / 空洞骑士 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
 
           ### 包含文件
-          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套宿主单元测试通过）
+          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套宿主单元测试含本地 HTTP Range 多线程压测通过）
           - \`SHA256SUMS.txt\`：SHA-256 校验和
           EOF
 

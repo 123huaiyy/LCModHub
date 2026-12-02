@@ -8,7 +8,7 @@
 #define LCMH_BUILD_COMMIT @"dev"
 #endif
 
-NSString * const LCMHVersionString = @"1.1.1";
+NSString * const LCMHVersionString = @"1.2.0";
 NSString * const LCMHGitHubRepo = @"123huaiyy/LCModHub";
 NSNotificationName const LCMHModsDidChangeNotification = @"LCMHModsDidChangeNotification";
 NSNotificationName const LCMHSettingsDidChangeNotification = @"LCMHSettingsDidChangeNotification";

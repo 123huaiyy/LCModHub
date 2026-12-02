@@ -4,6 +4,8 @@
 #import "LCMHHostBridge.h"
 #import "LCMHModManager.h"
 #import "LCMHNexusClient.h"
+#import "LCMHDownloader.h"
+#import "LCMHDownloadSheetVC.h"
 #import "LCMHNexusModDetailVC.h"
 #import "LCMHNexusWebDownloadVC.h"
 #import "LCMHEventQuestUnlocker.h"
@@ -96,9 +98,17 @@
 
 - (void)configureWithMod:(LCMHNexusModItem *)mod {
     self.titleLabel.text = mod.name;
-    self.metaLabel.text = (mod.source == LCMHWorkshopSourceGameBanana)
-        ? [NSString stringWithFormat:@"🍌 👍 %ld · 👁 %ld", (long)mod.endorsements, (long)mod.downloads]
-        : [NSString stringWithFormat:@"👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    if (mod.source == LCMHWorkshopSourceGameBanana) {
+        self.metaLabel.text = [NSString stringWithFormat:@"🍌 👍 %ld · 👁 %ld", (long)mod.endorsements, (long)mod.downloads];
+    } else if (mod.source == LCMHWorkshopSourceThunderstore) {
+        self.metaLabel.text = [NSString stringWithFormat:@"⚡ 👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    } else if (mod.source == LCMHWorkshopSourceGitHub) {
+        self.metaLabel.text = [NSString stringWithFormat:@"🐙 ⭐ %ld · 🍴 %ld", (long)mod.endorsements, (long)mod.downloads];
+    } else if (mod.source == LCMHWorkshopSourceModrinth) {
+        self.metaLabel.text = [NSString stringWithFormat:@"🧩 ❤️ %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    } else {
+        self.metaLabel.text = [NSString stringWithFormat:@"👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    }
 
     self.badgeLabel.hidden = NO;
     self.badgeLabel.text = [NSString stringWithFormat:@"  %@  ", mod.compatBadgeText.length ? mod.compatBadgeText : @"需确认"];
@@ -140,9 +150,10 @@
 @property (nonatomic, strong) UIView *installedContainer;
 @property (nonatomic, strong) UITableView *installedTable;
 
-// Tab 1: Multi-Site Workshop (NexusMods | GameBanana | More Sites)
+// Tab 1: Multi-Site Workshop (NexusMods | GameBanana | Open Direct APIs | All Web Portals)
 @property (nonatomic, strong) UIView *workshopContainer;
 @property (nonatomic, strong) UISegmentedControl *siteSourceControl;
+@property (nonatomic, assign) LCMHWorkshopSource openDirectSubSource; // GitHub / Thunderstore / Modrinth
 @property (nonatomic, strong) UIButton *siteGameButton;
 @property (nonatomic, strong) UISearchBar *workshopSearchBar;
 @property (nonatomic, strong) UISegmentedControl *sortControl;
@@ -174,6 +185,7 @@
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     self.allWorkshopMods = [NSMutableArray array];
     self.displayedWorkshopMods = @[];
+    self.openDirectSubSource = LCMHWorkshopSourceGitHub;
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onModsChanged:) name:LCMHModsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged:) name:LCMHSettingsDidChangeNotification object:nil];
@@ -315,7 +327,7 @@
     self.workshopContainer.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.workshopContainer];
 
-    self.siteSourceControl = [[UISegmentedControl alloc] initWithItems:@[@"N网 (Nexus)", @"香蕉网 (GB)", @"更多主流站"]];
+    self.siteSourceControl = [[UISegmentedControl alloc] initWithItems:@[@"N网", @"香蕉网", @"开源直下", @"全网站点"]];
     self.siteSourceControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.siteSourceControl.selectedSegmentIndex = 0;
     [self.siteSourceControl addTarget:self action:@selector(siteSourceChanged) forControlEvents:UIControlEventValueChanged];
@@ -490,7 +502,11 @@
 #pragma mark - Multi-Site Workshop Logic
 
 - (LCMHWorkshopSource)currentSiteSource {
-    return (LCMHWorkshopSource)self.siteSourceControl.selectedSegmentIndex;
+    NSInteger seg = self.siteSourceControl.selectedSegmentIndex;
+    if (seg == 0) return LCMHWorkshopSourceNexus;
+    if (seg == 1) return LCMHWorkshopSourceGameBanana;
+    if (seg == 2) return self.openDirectSubSource;
+    return LCMHWorkshopSourceWebPortals;
 }
 
 - (void)siteSourceChanged {
@@ -552,7 +568,8 @@
         return;
     }
     LCMHModManager *mgr = [LCMHModManager sharedManager];
-    if ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) {
+    LCMHWorkshopSource src = [self currentSiteSource];
+    if (src == LCMHWorkshopSourceGameBanana) {
         NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
         NSString *gbName = [mgr effectiveGameBananaNameForGame:self.selectedGame];
         if (gbId > 0) {
@@ -562,6 +579,23 @@
             [self.siteGameButton setTitle:@"🍌 未绑定香蕉网分区 · 点击全站搜索绑定（免登录直链）"
                                  forState:UIControlStateNormal];
         }
+    } else if (src == LCMHWorkshopSourceGitHub) {
+        NSString *qName = [mgr effectiveNexusGameNameForGame:self.selectedGame] ?: self.selectedGame.displayName;
+        [self.siteGameButton setTitle:[NSString stringWithFormat:@"🐙 GitHub Releases (%@) · 点击切换 TS / Modrinth ▾", qName]
+                             forState:UIControlStateNormal];
+    } else if (src == LCMHWorkshopSourceThunderstore) {
+        NSString *slug = [mgr effectiveThunderstoreSlugForGame:self.selectedGame];
+        NSString *tsName = [mgr effectiveThunderstoreNameForGame:self.selectedGame];
+        if (slug.length > 0) {
+            [self.siteGameButton setTitle:[NSString stringWithFormat:@"⚡ Thunderstore：%@ · 切换专区 / 切源 ▾", tsName.length ? tsName : slug]
+                                 forState:UIControlStateNormal];
+        } else {
+            [self.siteGameButton setTitle:@"⚡ Thunderstore：点击选专区或切 GitHub / Modrinth ▾"
+                                 forState:UIControlStateNormal];
+        }
+    } else if (src == LCMHWorkshopSourceModrinth) {
+        [self.siteGameButton setTitle:@"🧩 Modrinth（免登录直链）· 点击切 GitHub / Thunderstore ▾"
+                             forState:UIControlStateNormal];
     } else {
         NSString *dom = [mgr effectiveNexusDomainForGame:self.selectedGame];
         NSString *name = [mgr effectiveNexusGameNameForGame:self.selectedGame];
@@ -590,11 +624,27 @@
             self.displayedWorkshopMods = @[];
             self.loadedWorkshopKey = nil;
             self.workshopStatusLabel.hidden = NO;
-            self.workshopStatusLabel.text = @"当前游戏尚未绑定香蕉网 (GameBanana) 分区。\n点击上方按钮即可全站搜索绑定（支持免登录 1 键直链下载）！";
+            self.workshopStatusLabel.text = @"当前游戏尚未绑定香蕉网 (GameBanana) 分区。\n点击上方按钮即可全站搜索绑定（支持免登录 1 键多线程直链下载）！";
             [self.workshopCollection reloadData];
             return;
         }
         key = [NSString stringWithFormat:@"gb_%ld", (long)gbId];
+    } else if (src == LCMHWorkshopSourceThunderstore) {
+        NSString *slug = [mgr effectiveThunderstoreSlugForGame:self.selectedGame];
+        if (slug.length == 0) {
+            [self.allWorkshopMods removeAllObjects];
+            self.displayedWorkshopMods = @[];
+            self.loadedWorkshopKey = nil;
+            self.workshopStatusLabel.hidden = NO;
+            self.workshopStatusLabel.text = @"Thunderstore 尚未选择游戏专区。\n点击上方按钮选择专区（如 Risk of Rain 2 / Valheim / Balatro），或切回 GitHub Releases！";
+            [self.workshopCollection reloadData];
+            return;
+        }
+        key = [NSString stringWithFormat:@"ts_%@", slug];
+    } else if (src == LCMHWorkshopSourceGitHub) {
+        key = [NSString stringWithFormat:@"gh_%@", self.selectedGame.gameKey];
+    } else if (src == LCMHWorkshopSourceModrinth) {
+        key = @"mr_all";
     } else {
         NSString *dom = [mgr effectiveNexusDomainForGame:self.selectedGame];
         if (dom.length == 0) {
@@ -602,7 +652,7 @@
             self.displayedWorkshopMods = @[];
             self.loadedWorkshopKey = nil;
             self.workshopStatusLabel.hidden = NO;
-            self.workshopStatusLabel.text = @"当前游戏尚未绑定 NexusMods 分区。\n点击上方按钮搜 N网全站，或切到「香蕉网 (GB)」/「更多主流站」！";
+            self.workshopStatusLabel.text = @"当前游戏尚未绑定 NexusMods 分区。\n点击上方按钮搜 N网全站，或切到「香蕉网」/「开源直下」/「全网站点」！";
             [self.workshopCollection reloadData];
             return;
         }
@@ -630,16 +680,20 @@
     LCMHModAdapterType ad = [mgr effectiveAdapterForGame:self.selectedGame];
     LCMHNexusSortMode sort = (LCMHNexusSortMode)self.sortControl.selectedSegmentIndex;
     NSString *kw = self.workshopSearchBar.text;
+    LCMHWorkshopSource src = [self currentSiteSource];
 
     self.workshopLoading = YES;
     if (isFirstPage) {
         self.workshopStatusLabel.hidden = NO;
-        self.workshopStatusLabel.text = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana)
-            ? @"正在连接 GameBanana 香蕉网…" : @"正在连接 NexusMods N 网并分析可用性…";
+        if (src == LCMHWorkshopSourceGameBanana) self.workshopStatusLabel.text = @"正在连接 GameBanana 香蕉网…";
+        else if (src == LCMHWorkshopSourceThunderstore) self.workshopStatusLabel.text = @"正在加载 Thunderstore 公开目录（首次稍慢，后续秒开）…";
+        else if (src == LCMHWorkshopSourceGitHub) self.workshopStatusLabel.text = @"正在检索 GitHub Releases 开源 Mod…";
+        else if (src == LCMHWorkshopSourceModrinth) self.workshopStatusLabel.text = @"正在连接 Modrinth 公开直链库…";
+        else self.workshopStatusLabel.text = @"正在连接 NexusMods N 网并分析可用性…";
     }
 
     __weak typeof(self) weakSelf = self;
-    if ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) {
+    if (src == LCMHWorkshopSourceGameBanana) {
         NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
         NSInteger page = isFirstPage ? 1 : (self.gbCurrentPage + 1);
         [[LCMHNexusClient sharedClient] fetchGameBananaModsForGameId:gbId
@@ -663,6 +717,94 @@
             if (weakSelf.allWorkshopMods.count == 0) {
                 weakSelf.workshopStatusLabel.hidden = NO;
                 weakSelf.workshopStatusLabel.text = @"未找到符合条件的香蕉网 Mod。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    } else if (src == LCMHWorkshopSourceThunderstore) {
+        NSString *slug = [mgr effectiveThunderstoreSlugForGame:self.selectedGame] ?: @"";
+        NSInteger offset = isFirstPage ? 0 : (NSInteger)self.allWorkshopMods.count;
+        [[LCMHNexusClient sharedClient] fetchThunderstoreModsForCommunity:slug
+                                                                  keyword:kw
+                                                                 sortMode:sort
+                                                            targetAdapter:ad
+                                                                   offset:offset
+                                                                    count:24
+                                                               completion:^(NSArray<LCMHNexusModItem *> *mods, NSInteger totalCount, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"连接 Thunderstore 失败：\n%@", error.localizedDescription];
+                }
+                return;
+            }
+            weakSelf.workshopTotalCount = totalCount;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = @"未找到符合条件的 Thunderstore Mod。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    } else if (src == LCMHWorkshopSourceGitHub) {
+        NSInteger page = isFirstPage ? 1 : (self.gbCurrentPage + 1);
+        NSString *baseGame = [mgr effectiveNexusGameNameForGame:self.selectedGame] ?: self.selectedGame.displayName;
+        NSString *trimmedKw = [kw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *query = trimmedKw.length > 0
+            ? [NSString stringWithFormat:@"%@ %@", baseGame, trimmedKw]
+            : [NSString stringWithFormat:@"%@ mod", baseGame];
+        [[LCMHNexusClient sharedClient] fetchGitHubModsWithQuery:query
+                                                        sortMode:sort
+                                                   targetAdapter:ad
+                                                            page:page
+                                                      completion:^(NSArray<LCMHNexusModItem *> *mods, BOOL hasMore, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"GitHub 查询失败：\n%@", error.localizedDescription];
+                }
+                return;
+            }
+            weakSelf.gbCurrentPage = page;
+            weakSelf.gbHasMore = hasMore;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = @"未找到对应开源 Mod 仓库，可尝试在搜索框输入英文关键词。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    } else if (src == LCMHWorkshopSourceModrinth) {
+        NSInteger offset = isFirstPage ? 0 : (NSInteger)self.allWorkshopMods.count;
+        [[LCMHNexusClient sharedClient] fetchModrinthModsWithQuery:kw
+                                                          sortMode:sort
+                                                     targetAdapter:ad
+                                                            offset:offset
+                                                             count:20
+                                                        completion:^(NSArray<LCMHNexusModItem *> *mods, NSInteger totalCount, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"连接 Modrinth 失败：\n%@", error.localizedDescription];
+                }
+                return;
+            }
+            weakSelf.workshopTotalCount = totalCount;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = @"未找到符合条件的 Modrinth 项目。";
             } else {
                 weakSelf.workshopStatusLabel.hidden = YES;
             }
@@ -704,9 +846,8 @@
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [self reloadWorkshopFromStart]; }
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { if (searchText.length == 0) [self reloadWorkshopFromStart]; }
 
-- (void)pickSiteGameTapped {
+- (void)presentGamePickerForSource:(LCMHWorkshopSource)src {
     if (!self.selectedGame) return;
-    LCMHWorkshopSource src = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) ? LCMHWorkshopSourceGameBanana : LCMHWorkshopSourceNexus;
     LCMHNexusGameSearchVC *vc = [[LCMHNexusGameSearchVC alloc] initWithSource:src initialQuery:nil];
     __weak typeof(self) weakSelf = self;
     vc.onGameSelected = ^(LCMHNexusGameItem *gameItem) {
@@ -714,6 +855,9 @@
         if (gameItem.source == LCMHWorkshopSourceGameBanana) {
             ov.gameBananaGameId = gameItem.gameId;
             ov.gameBananaGameName = gameItem.name;
+        } else if (gameItem.source == LCMHWorkshopSourceThunderstore) {
+            ov.thunderstoreSlug = gameItem.domainName;
+            ov.thunderstoreName = gameItem.name;
         } else {
             ov.nexusDomain = gameItem.domainName;
             ov.nexusGameName = gameItem.name;
@@ -728,20 +872,71 @@
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-#pragma mark - Web Portal Opener (3DM / Thunderstore / CurseForge / GitHub / Custom URL)
+- (void)pickSiteGameTapped {
+    if (!self.selectedGame) return;
+    LCMHWorkshopSource src = [self currentSiteSource];
+    if (src == LCMHWorkshopSourceGitHub || src == LCMHWorkshopSourceThunderstore || src == LCMHWorkshopSourceModrinth) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"选择免登录直下源"
+                                                                    message:@"以下全部支持免登录直接调用内置类 Motrix 多线程下载器："
+                                                             preferredStyle:UIAlertControllerStyleActionSheet];
+        __weak typeof(self) weakSelf = self;
+        [ac addAction:[UIAlertAction actionWithTitle:@"🐙 GitHub Releases（按当前游戏搜开源 Mod/汉化/补丁）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            weakSelf.openDirectSubSource = LCMHWorkshopSourceGitHub;
+            weakSelf.loadedWorkshopKey = nil;
+            [weakSelf refreshWorkshopForCurrentGameIfNeeded:YES];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"⚡ Thunderstore（选择/切换游戏专区）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            weakSelf.openDirectSubSource = LCMHWorkshopSourceThunderstore;
+            [weakSelf presentGamePickerForSource:LCMHWorkshopSourceThunderstore];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"🧩 Modrinth（公开直链 Mod/资源包库）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            weakSelf.openDirectSubSource = LCMHWorkshopSourceModrinth;
+            weakSelf.loadedWorkshopKey = nil;
+            [weakSelf refreshWorkshopForCurrentGameIfNeeded:YES];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        ac.popoverPresentationController.sourceView = self.siteGameButton;
+        ac.popoverPresentationController.sourceRect = self.siteGameButton.bounds;
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+    [self presentGamePickerForSource:(src == LCMHWorkshopSourceGameBanana) ? LCMHWorkshopSourceGameBanana : LCMHWorkshopSourceNexus];
+}
 
-- (NSArray<NSDictionary *> *)webPortalEntries {
+#pragma mark - All Mainstream Mod Portals + Custom Bookmarks + Direct URL Downloader
+
+- (NSArray<NSDictionary *> *)chinesePortalEntries {
+    return @[
+        @{
+            @"title": @"🔥 3DM Mod 站（中文大型综合 Mod 站）",
+            @"sub": @"点击下载自动抓直链转入多线程下载器并自动解压 ZIP/RAR/7Z",
+            @"url": @"https://mod.3dmgame.com/"
+        },
+        @{
+            @"title": @"⚔️ 游侠网补丁 / Mod 站",
+            @"sub": @"海量中文单机补丁、汉化与整合包，下载自动接管",
+            @"url": @"https://patch.ali213.net/"
+        },
+        @{
+            @"title": @"🐱 9DM Mod 论坛",
+            @"sub": @"经典中文 Mod 社区（内置持久记住登录状态 + 自动接管下载）",
+            @"url": @"https://www.9damaogames.com/"
+        },
+    ];
+}
+
+- (NSArray<NSDictionary *> *)globalPortalEntries {
     LCMHModManager *mgr = [LCMHModManager sharedManager];
     NSString *nxDom = self.selectedGame ? [mgr effectiveNexusDomainForGame:self.selectedGame] : nil;
     NSInteger gbId = self.selectedGame ? [mgr effectiveGameBananaIdForGame:self.selectedGame] : 0;
-    NSString *gName = self.selectedGame ? self.selectedGame.displayName : @"Mod";
+    NSString *gName = self.selectedGame ? ([mgr effectiveNexusGameNameForGame:self.selectedGame] ?: self.selectedGame.displayName) : @"Mod";
     NSString *encName = [gName stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
 
     return @[
         @{
-            @"title": @"🔥 3DM Mod 站（中文大型综合 Mod 站）",
-            @"sub": @"点击任意 Mod 下载，自动拦截 ZIP/RAR/7Z 解压安装",
-            @"url": @"https://mod.3dmgame.com/"
+            @"title": @"🌐 NexusMods (N网) 完整网页版",
+            @"sub": nxDom.length ? [NSString stringWithFormat:@"直达 %@ 专区 · 点 Slow Download 自动转多线程下载", nxDom] : @"浏览全球最大 PC/移植 Mod 站",
+            @"url": nxDom.length ? [NSString stringWithFormat:@"https://www.nexusmods.com/%@", nxDom] : @"https://www.nexusmods.com/"
         },
         @{
             @"title": @"🍌 GameBanana 香蕉网网页版",
@@ -749,31 +944,135 @@
             @"url": gbId > 0 ? [NSString stringWithFormat:@"https://gamebanana.com/games/%ld", (long)gbId] : @"https://gamebanana.com/"
         },
         @{
-            @"title": @"🌐 NexusMods (N网) 完整网页版",
-            @"sub": nxDom.length ? [NSString stringWithFormat:@"直达 %@ 专区", nxDom] : @"浏览全球最大 PC/移植 Mod 站",
-            @"url": nxDom.length ? [NSString stringWithFormat:@"https://www.nexusmods.com/%@", nxDom] : @"https://www.nexusmods.com/"
+            @"title": @"🎮 GBAtemp Downloads（Switch RomFS / 怪猎 / 金手指）",
+            @"sub": @"Switch 原生 RomFS Mod、满活动存档与 Atmosphère 金手指大本营",
+            @"url": @"https://gbatemp.net/download/"
         },
         @{
-            @"title": @"⚡ Thunderstore（独立 / Unity 游戏 Mod 站）",
-            @"sub": @"适合肉鸽 / 独立游戏 Mod，支持直链拦截",
-            @"url": @"https://thunderstore.io/"
+            @"title": @"🛡️ ModDB（大型单机 / 高清材质 / 整合 Mod）",
+            @"sub": @"海量老牌单机与独立游戏 Mod，下载自动转多线程加速",
+            @"url": @"https://www.moddb.com/mods"
         },
         @{
             @"title": @"🛠️ CurseForge Mod 站",
-            @"sub": @"支持多款热门 PC/独立游戏资源包",
+            @"sub": @"多款热门 PC/独立游戏资源与整合包",
             @"url": @"https://www.curseforge.com/"
         },
         @{
-            @"title": @"🐙 GitHub Releases（开源 Mod / 金手指 / 存档）",
-            @"sub": [NSString stringWithFormat:@"一键搜索「%@」相关开源 Mod/补丁", gName],
+            @"title": @"🚀 mod.io（跨平台官方 Mod 库）",
+            @"sub": @"多款现代单机/独立游戏跨平台 Mod 站",
+            @"url": @"https://mod.io/"
+        },
+        @{
+            @"title": @"⚡ Thunderstore 网页版",
+            @"sub": @"Unity / 肉鸽 / 独立游戏 Mod 社区",
+            @"url": @"https://thunderstore.io/"
+        },
+        @{
+            @"title": @"🧩 Modrinth 网页版",
+            @"sub": @"开源高速直链资源与 Mod 平台",
+            @"url": @"https://modrinth.com/"
+        },
+        @{
+            @"title": @"🐙 GitHub Releases 网页搜索",
+            @"sub": [NSString stringWithFormat:@"一键搜索「%@」相关开源 Mod / 汉化 / 补丁", gName],
             @"url": [NSString stringWithFormat:@"https://github.com/search?q=%@+mod&type=repositories", encName]
         },
         @{
-            @"title": @"🔗 输入自定义网址下载 Mod…",
-            @"sub": @"打开任意网盘直链或论坛 Mod 页，自动拦截 ZIP/RAR/7Z/PAK",
+            @"title": @"🔗 输入任意临时网址打开…",
+            @"sub": @"打开任意网盘页面或专题论坛，点下载自动接管",
             @"url": @"CUSTOM"
         }
     ];
+}
+
+- (void)promptDirectMultiThreadURLDownload {
+    if (!self.selectedGame) return;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⚡ 类 Motrix 直链多线程下载"
+                                                                message:[NSString stringWithFormat:@"粘贴任意文件直链（如 N网 CDN / GitHub / 香蕉网 / 网盘直链），直接启动 %lu 线程并发下载并自动解压安装到「%@」：",
+                                                                         (unsigned long)MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections),
+                                                                         self.selectedGame.displayName]
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"https://... (.zip / .rar / .7z / .pak)";
+        tf.keyboardType = UIKeyboardTypeURL;
+        NSString *clip = UIPasteboard.generalPasteboard.string;
+        if ([clip.lowercaseString hasPrefix:@"http://"] || [clip.lowercaseString hasPrefix:@"https://"]) {
+            tf.text = clip;
+        }
+    }];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"开始加速下载" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (raw.length > 0 && ![raw containsString:@"://"]) raw = [@"https://" stringByAppendingString:raw];
+        NSURL *u = [NSURL URLWithString:raw];
+        if (!u) { [weakSelf showAlertTitle:@"链接无效" message:@"请输入有效的 http:// 或 https:// 直链。"]; return; }
+
+        LCMHDownloadRequest *req = [LCMHDownloadRequest new];
+        req.url = u;
+        req.maxConnections = MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections);
+        LCMHDownloadSheetVC *sheet = [[LCMHDownloadSheetVC alloc] initWithDownloadRequest:req modTitle:u.lastPathComponent.length ? u.lastPathComponent : @"直链下载"];
+        sheet.onDownloadFinished = ^(NSURL *localFileURL, NSString *fileName) {
+            [weakSelf importDownloadedFileURL:localFileURL suggestedName:fileName sourceTitle:@"直链加速下载"];
+        };
+        sheet.onRequestWebFallback = ^(NSURL *fallbackURL) {
+            [weakSelf openPortalURL:fallbackURL title:@"直链网页下载"];
+        };
+        [weakSelf presentViewController:sheet animated:YES completion:nil];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)promptAddCustomBookmark {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"⭐ 添加常用 Mod 站点"
+                                                                message:@"永久收藏到全网站点列表，自动持久保存登录态与多线程下载拦截。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"站点名称（如：狩技论坛 / 某游戏站）"; }];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"https://..."; tf.keyboardType = UIKeyboardTypeURL; }];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"添加收藏" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *name = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *raw = [ac.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (raw.length == 0) return;
+        if (![raw containsString:@"://"]) raw = [@"https://" stringByAppendingString:raw];
+        if (name.length == 0) name = [NSURL URLWithString:raw].host ?: raw;
+        NSMutableArray *bms = [([LCMHModManager sharedManager].customPortalBookmarks ?: @[]) mutableCopy];
+        [bms addObject:@{@"title": name, @"url": raw}];
+        [LCMHModManager sharedManager].customPortalBookmarks = bms;
+        [[LCMHModManager sharedManager] saveSettings];
+        [weakSelf.portalsTable reloadData];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)importDownloadedFileURL:(NSURL *)localFileURL suggestedName:(NSString *)suggestedFileName sourceTitle:(NSString *)title {
+    if (!self.selectedGame) return;
+    [self showBusyAlertTitle:@"下载完成，正在解压安装…" message:suggestedFileName];
+    __weak typeof(self) weakSelf = self;
+    [[LCMHModManager sharedManager] importModFromURL:localFileURL
+                                            intoGame:self.selectedGame
+                                         displayName:suggestedFileName.stringByDeletingPathExtension
+                                              author:title
+                                             version:nil
+                                         nexusDomain:nil
+                                          nexusModId:0
+                                            progress:^(NSString *statusText) {
+        weakSelf.busyAlert.message = statusText;
+    } completion:^(LCMHModRecord *record, NSError *error) {
+        [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
+        [weakSelf dismissBusyAlertWithCompletion:^{
+            if (!record || error) {
+                [weakSelf showAlertTitle:@"安装未完成" message:error.localizedDescription ?: @"无法识别所下载文件内容。"];
+                return;
+            }
+            NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
+            if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
+            [weakSelf showAlertTitle:@"安装成功" message:msg];
+            [weakSelf switchToTabIndex:0];
+        }];
+    }];
 }
 
 - (void)openPortalURL:(NSURL *)url title:(NSString *)title {
@@ -781,29 +1080,7 @@
     LCMHNexusWebDownloadVC *web = [[LCMHNexusWebDownloadVC alloc] initWithInitialURL:url modTitle:title expectedFileName:nil];
     __weak typeof(self) weakSelf = self;
     web.onDownloadCompleted = ^(NSURL *localFileURL, NSString *suggestedFileName) {
-        [weakSelf showBusyAlertTitle:@"已接管下载，正在解压安装…" message:suggestedFileName];
-        [[LCMHModManager sharedManager] importModFromURL:localFileURL
-                                                intoGame:weakSelf.selectedGame
-                                             displayName:suggestedFileName.stringByDeletingPathExtension
-                                                  author:title
-                                                 version:nil
-                                             nexusDomain:nil
-                                              nexusModId:0
-                                                progress:^(NSString *statusText) {
-            weakSelf.busyAlert.message = statusText;
-        } completion:^(LCMHModRecord *record, NSError *error) {
-            [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
-            [weakSelf dismissBusyAlertWithCompletion:^{
-                if (!record || error) {
-                    [weakSelf showAlertTitle:@"安装未完成" message:error.localizedDescription ?: @"无法识别所下载文件内容。"];
-                    return;
-                }
-                NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
-                if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
-                [weakSelf showAlertTitle:@"安装成功" message:msg];
-                [weakSelf switchToTabIndex:0];
-            }];
-        }];
+        [weakSelf importDownloadedFileURL:localFileURL suggestedName:suggestedFileName sourceTitle:title];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:web];
     [self presentViewController:nav animated:YES completion:nil];
@@ -872,25 +1149,33 @@
 #pragma mark - UITableViewDataSource & Delegate
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    if (tableView == self.portalsTable) return 1;
+    if (tableView == self.portalsTable) return 3;
     if (tableView == self.installedTable) return 2;
     return 4;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (tableView == self.portalsTable) return @"主流 Mod 站内置直达（点击下载自动拦截并内置解压 ZIP/RAR/7Z）";
+    if (tableView == self.portalsTable) {
+        if (section == 0) return @"⭐ 直链加速下载与我的常用站收藏（左滑可删收藏）";
+        if (section == 1) return @"🇨🇳 中文主流 Mod 站（持久登录 + 自动抓直链多线程加速）";
+        return @"🌍 海外综合 / Switch 主机 / 开源 Mod 站";
+    }
     if (tableView == self.installedTable) {
         if (section == 0) return @"当前游戏引擎与专属工具";
         return [NSString stringWithFormat:@"已安装 Mod (%lu)", (unsigned long)self.installedMods.count];
     }
     if (section == 0) return @"当前游戏适配与站点绑定";
     if (section == 1) return @"怪物猎人崛起 (MHRise) PC->Switch 转换";
-    if (section == 2) return @"NexusMods (N网) 账号与内置解压";
+    if (section == 2) return @"内置多线程下载器（类 Motrix）与解压引擎";
     return @"模块与诊断";
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (tableView == self.portalsTable) return (NSInteger)[self webPortalEntries].count;
+    if (tableView == self.portalsTable) {
+        if (section == 0) return 2 + (NSInteger)[LCMHModManager sharedManager].customPortalBookmarks.count;
+        if (section == 1) return (NSInteger)[self chinesePortalEntries].count;
+        return (NSInteger)[self globalPortalEntries].count;
+    }
     if (tableView == self.installedTable) {
         if (section == 0) {
             if (!self.selectedGame) return 1;
@@ -903,8 +1188,25 @@
     }
     if (section == 0) return 4;
     if (section == 1) return 2;
-    if (section == 2) return 2;
+    if (section == 2) return 3;
     return 4;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return (tableView == self.portalsTable && indexPath.section == 0 && indexPath.row >= 2);
+}
+
+- (void)tableView:(UITableView *)tableView commitEditingStyle:(UITableViewCellEditingStyle)editingStyle forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.portalsTable && editingStyle == UITableViewCellEditingStyleDelete && indexPath.section == 0 && indexPath.row >= 2) {
+        NSUInteger idx = (NSUInteger)(indexPath.row - 2);
+        NSMutableArray *bms = [([LCMHModManager sharedManager].customPortalBookmarks ?: @[]) mutableCopy];
+        if (idx < bms.count) {
+            [bms removeObjectAtIndex:idx];
+            [LCMHModManager sharedManager].customPortalBookmarks = bms;
+            [[LCMHModManager sharedManager] saveSettings];
+            [tableView deleteRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationAutomatic];
+        }
+    }
 }
 
 - (NSString *)adapterDisplayName:(LCMHModAdapterType)ad {
@@ -918,14 +1220,36 @@
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (tableView == self.portalsTable) {
-        NSDictionary *item = [self webPortalEntries][(NSUInteger)indexPath.row];
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-        c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-        c.textLabel.text = item[@"title"];
+        c.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
         c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
         c.detailTextLabel.numberOfLines = 2;
-        c.detailTextLabel.text = item[@"sub"];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+
+        if (indexPath.section == 0) {
+            if (indexPath.row == 0) {
+                c.textLabel.textColor = UIColor.systemTealColor;
+                c.textLabel.text = @"⚡ 粘贴直链立即多线程下载（类 Motrix）";
+                c.detailTextLabel.text = [NSString stringWithFormat:@"支持 N网/GitHub/香蕉网/网盘直链，%lu 线程并发分片 + 断点续传并自动解压安装",
+                                          (unsigned long)MAX((NSUInteger)1, [LCMHModManager sharedManager].downloaderMaxConnections)];
+                return c;
+            }
+            if (indexPath.row == 1) {
+                c.textLabel.textColor = UIColor.systemIndigoColor;
+                c.textLabel.text = @"➕ 收藏新的常用 Mod 站点…";
+                c.detailTextLabel.text = @"永久保存你常逛的论坛/网盘/专题站到列表顶部";
+                return c;
+            }
+            NSDictionary *bm = [LCMHModManager sharedManager].customPortalBookmarks[(NSUInteger)(indexPath.row - 2)];
+            c.textLabel.text = [NSString stringWithFormat:@"⭐ %@", bm[@"title"] ?: @"自定义站点"];
+            c.detailTextLabel.text = bm[@"url"] ?: @"";
+            return c;
+        }
+
+        NSArray<NSDictionary *> *list = (indexPath.section == 1) ? [self chinesePortalEntries] : [self globalPortalEntries];
+        NSDictionary *item = list[(NSUInteger)indexPath.row];
+        c.textLabel.text = item[@"title"];
+        c.detailTextLabel.text = item[@"sub"];
         return c;
     }
     if (tableView == self.installedTable) return [self installedTableCellForRowAtIndexPath:indexPath];
@@ -1066,8 +1390,12 @@
 
     if (indexPath.section == 2) {
         if (indexPath.row == 0) {
+            c.textLabel.text = @"⚡ 多线程并发数（类 Motrix 加速）";
+            c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 线程", (unsigned long)MAX((NSUInteger)1, mgr.downloaderMaxConnections)];
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 1) {
             c.textLabel.text = @"NexusMods 个人 API Key（选填）";
-            c.detailTextLabel.text = mgr.nexusApiKey.length >= 16 ? @"已配置 (直链)" : @"留空（内置网页接管）";
+            c.detailTextLabel.text = mgr.nexusApiKey.length >= 16 ? @"已配置 (直链)" : @"留空（网页抓直链加速）";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"内置万能解压引擎状态";
@@ -1102,10 +1430,24 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (tableView == self.portalsTable) {
-        NSDictionary *item = [self webPortalEntries][(NSUInteger)indexPath.row];
+        if (indexPath.section == 0) {
+            if (indexPath.row == 0) {
+                [self promptDirectMultiThreadURLDownload];
+            } else if (indexPath.row == 1) {
+                [self promptAddCustomBookmark];
+            } else {
+                NSDictionary *bm = [LCMHModManager sharedManager].customPortalBookmarks[(NSUInteger)(indexPath.row - 2)];
+                NSURL *u = [NSURL URLWithString:bm[@"url"] ?: @""];
+                if (u) [self openPortalURL:u title:bm[@"title"] ?: @"自定义站点"];
+            }
+            return;
+        }
+
+        NSArray<NSDictionary *> *list = (indexPath.section == 1) ? [self chinesePortalEntries] : [self globalPortalEntries];
+        NSDictionary *item = list[(NSUInteger)indexPath.row];
         NSString *uStr = item[@"url"];
         if ([uStr isEqualToString:@"CUSTOM"]) {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"打开自定义 Mod 网址" message:@"输入完整 URL（https://...）" preferredStyle:UIAlertControllerStyleAlert];
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"打开自定义 Mod 网址" message:@"输入完整 URL（https://...），点击下载自动抓直链加速" preferredStyle:UIAlertControllerStyleAlert];
             [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"https://"; tf.keyboardType = UIKeyboardTypeURL; }];
             __weak typeof(self) weakSelf = self;
             [ac addAction:[UIAlertAction actionWithTitle:@"打开" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -1145,14 +1487,15 @@
     }
 
     if (indexPath.section == 0) {
-        if (indexPath.row == 0) { self.siteSourceControl.selectedSegmentIndex = LCMHWorkshopSourceNexus; [self pickSiteGameTapped]; }
-        else if (indexPath.row == 1) { self.siteSourceControl.selectedSegmentIndex = LCMHWorkshopSourceGameBanana; [self pickSiteGameTapped]; }
+        if (indexPath.row == 0) { [self presentGamePickerForSource:LCMHWorkshopSourceNexus]; }
+        else if (indexPath.row == 1) { [self presentGamePickerForSource:LCMHWorkshopSourceGameBanana]; }
         else if (indexPath.row == 2) [self pickAdapterOverride];
         else if (indexPath.row == 3) [self editCustomSubdir];
     } else if (indexPath.section == 1 && indexPath.row == 0) {
         [self pickMHRisePatchSlot];
-    } else if (indexPath.section == 2 && indexPath.row == 0) {
-        [self editNexusApiKey];
+    } else if (indexPath.section == 2) {
+        if (indexPath.row == 0) [self pickDownloaderConcurrency];
+        else if (indexPath.row == 1) [self editNexusApiKey];
     } else if (indexPath.section == 3) {
         if (indexPath.row == 0) {
             __weak typeof(self) weakSelf = self;
@@ -1279,6 +1622,27 @@
     [self presentViewController:ac animated:YES completion:nil];
 }
 
+- (void)pickDownloaderConcurrency {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"内置多线程下载器并发数（类 Motrix）"
+                                                                message:@"并发分片可大幅提升 N网/海外节点下载速度并在单线波动时自动断点续传。遇到限流节点会自动降速。"
+                                                         preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    void (^setConns)(NSUInteger) = ^(NSUInteger n) {
+        [LCMHModManager sharedManager].downloaderMaxConnections = n;
+        [[LCMHModManager sharedManager] saveSettings];
+        [weakSelf.settingsTable reloadData];
+        [weakSelf.portalsTable reloadData];
+    };
+    [ac addAction:[UIAlertAction actionWithTitle:@"6 线程并发（推荐 · 平衡提速与防限流）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { setConns(6); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"8 线程并发（极速模式）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { setConns(8); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"4 线程并发（稳健模式）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { setConns(4); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"1 线程（纯单线程断点续传）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { setConns(1); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.view;
+    ac.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
 - (void)editNexusApiKey {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"NexusMods 个人 API Key（选填）"
                                                                 message:@"Premium 会员填写可一键直链下载；免费账号留空走内置浏览器接管下载。"
@@ -1311,7 +1675,8 @@
     [cell configureWithMod:mod];
 
     if (indexPath.item >= (NSInteger)self.displayedWorkshopMods.count - 4 && !self.workshopLoading) {
-        BOOL canLoadMore = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana)
+        LCMHWorkshopSource src = [self currentSiteSource];
+        BOOL canLoadMore = (src == LCMHWorkshopSourceGameBanana || src == LCMHWorkshopSourceGitHub)
             ? self.gbHasMore
             : ((NSInteger)self.allWorkshopMods.count < self.workshopTotalCount);
         if (canLoadMore) [self fetchWorkshopNextPageReset:NO];

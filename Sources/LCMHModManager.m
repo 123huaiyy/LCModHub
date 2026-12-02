@@ -82,6 +82,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.nexusGameId > 0) d[@"nexusGameId"] = @(self.nexusGameId);
     if (self.gameBananaGameId > 0) d[@"gameBananaGameId"] = @(self.gameBananaGameId);
     if (self.gameBananaGameName) d[@"gameBananaGameName"] = self.gameBananaGameName;
+    if (self.thunderstoreSlug) d[@"thunderstoreSlug"] = self.thunderstoreSlug;
+    if (self.thunderstoreName) d[@"thunderstoreName"] = self.thunderstoreName;
     if (self.customModSubdir) d[@"customModSubdir"] = self.customModSubdir;
     d[@"adapterOverride"] = @(self.adapterOverride);
     return d;
@@ -95,6 +97,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     c.nexusGameId = [dict[@"nexusGameId"] integerValue];
     c.gameBananaGameId = [dict[@"gameBananaGameId"] integerValue];
     c.gameBananaGameName = [dict[@"gameBananaGameName"] isKindOfClass:NSString.class] ? dict[@"gameBananaGameName"] : nil;
+    c.thunderstoreSlug = [dict[@"thunderstoreSlug"] isKindOfClass:NSString.class] ? dict[@"thunderstoreSlug"] : nil;
+    c.thunderstoreName = [dict[@"thunderstoreName"] isKindOfClass:NSString.class] ? dict[@"thunderstoreName"] : nil;
     c.customModSubdir = [dict[@"customModSubdir"] isKindOfClass:NSString.class] ? dict[@"customModSubdir"] : nil;
     c.adapterOverride = (dict[@"adapterOverride"] != nil) ? [dict[@"adapterOverride"] integerValue] : -1;
     return c;
@@ -127,6 +131,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
         _records = [NSMutableArray array];
         _gameOverrides = [NSMutableDictionary dictionary];
         _mhriseManagedPaksByGame = [NSMutableDictionary dictionary];
+        _downloaderMaxConnections = 6;
+        _customPortalBookmarks = @[];
         _floatingButtonNormX = 0.90;
         _floatingButtonNormY = 0.72;
         [self loadFromDisk];
@@ -153,6 +159,21 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
         self.nexusApiKey = [s[@"nexusApiKey"] isKindOfClass:NSString.class] ? s[@"nexusApiKey"] : nil;
         self.mhrisePatchIndex = [s[@"mhrisePatchIndex"] integerValue];
         self.mhriseUseDeflate = [s[@"mhriseUseDeflate"] boolValue];
+        if (s[@"downloaderMaxConnections"]) {
+            NSInteger conns = [s[@"downloaderMaxConnections"] integerValue];
+            self.downloaderMaxConnections = (NSUInteger)MAX(1, MIN(8, conns));
+        }
+        if ([s[@"customPortalBookmarks"] isKindOfClass:NSArray.class]) {
+            NSMutableArray *cleanBms = [NSMutableArray array];
+            for (id item in (NSArray *)s[@"customPortalBookmarks"]) {
+                if ([item isKindOfClass:NSDictionary.class] &&
+                    [item[@"title"] isKindOfClass:NSString.class] &&
+                    [item[@"url"] isKindOfClass:NSString.class]) {
+                    [cleanBms addObject:@{@"title": item[@"title"], @"url": item[@"url"]}];
+                }
+            }
+            self.customPortalBookmarks = cleanBms;
+        }
         self.floatingButtonHidden = [s[@"floatingButtonHidden"] boolValue];
         if (s[@"floatingButtonNormX"]) self.floatingButtonNormX = [s[@"floatingButtonNormX"] doubleValue];
         if (s[@"floatingButtonNormY"]) self.floatingButtonNormY = [s[@"floatingButtonNormY"] doubleValue];
@@ -187,6 +208,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.nexusApiKey.length > 0) s[@"nexusApiKey"] = self.nexusApiKey;
     s[@"mhrisePatchIndex"] = @(self.mhrisePatchIndex);
     s[@"mhriseUseDeflate"] = @(self.mhriseUseDeflate);
+    s[@"downloaderMaxConnections"] = @(MAX((NSUInteger)1, MIN((NSUInteger)8, self.downloaderMaxConnections)));
+    s[@"customPortalBookmarks"] = self.customPortalBookmarks ?: @[];
     s[@"floatingButtonHidden"] = @(self.floatingButtonHidden);
     s[@"floatingButtonNormX"] = @(self.floatingButtonNormX);
     s[@"floatingButtonNormY"] = @(self.floatingButtonNormY);
@@ -273,6 +296,18 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
     if (ov.gameBananaGameName.length > 0) return ov.gameBananaGameName;
     return game.defaultGameBananaGameName;
+}
+
+- (nullable NSString *)effectiveThunderstoreSlugForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.thunderstoreSlug.length > 0) return ov.thunderstoreSlug;
+    return game.defaultThunderstoreSlug;
+}
+
+- (nullable NSString *)effectiveThunderstoreNameForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.thunderstoreName.length > 0) return ov.thunderstoreName;
+    return game.defaultThunderstoreName;
 }
 
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game {
