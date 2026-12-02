@@ -1,5 +1,8 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -43,6 +46,7 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
 /// Scans installed LiveContainer apps, resolves each app's Data/Documents path, and infers mod adapter & NexusMods profile.
 + (NSArray<LCMHGameEntry *> *)scanInstalledGames;
 
+#if TARGET_OS_IPHONE
 /// Loads app icon asynchronously with a small bounded cache (purgeable before game launch).
 + (void)loadIconForGame:(LCMHGameEntry *)game completion:(void (^)(UIImage * _Nullable image))completion;
 + (void)purgeIconCache;
@@ -54,6 +58,7 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
 
 /// Detects whether LiveContainer's multitask virtual window is currently active on screen.
 + (BOOL)isMultitaskGuestVisibleInWindow:(nullable UIWindow *)window;
+#endif
 
 /// Checks GitHub Releases for newer LCModHub versions.
 + (void)checkForLatestReleaseWithCompletion:(void (^)(NSString * _Nullable latestTag,
