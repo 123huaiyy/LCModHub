@@ -27,6 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *nexusDomain;
 @property (nonatomic, copy, nullable) NSString *nexusGameName;
 @property (nonatomic, assign) NSInteger nexusGameId;
+@property (nonatomic, assign) NSInteger gameBananaGameId;
+@property (nonatomic, copy, nullable) NSString *gameBananaGameName;
 @property (nonatomic, copy, nullable) NSString *customModSubdir;
 @property (nonatomic, assign) NSInteger adapterOverride; // -1 = auto, else LCMHModAdapterType
 - (NSDictionary *)toDictionary;
@@ -54,6 +56,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSString *)effectiveNexusDomainForGame:(LCMHGameEntry *)game;
 - (nullable NSString *)effectiveNexusGameNameForGame:(LCMHGameEntry *)game;
 - (NSInteger)effectiveNexusGameIdForGame:(LCMHGameEntry *)game;
+- (NSInteger)effectiveGameBananaIdForGame:(LCMHGameEntry *)game;
+- (nullable NSString *)effectiveGameBananaNameForGame:(LCMHGameEntry *)game;
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game;
 - (nullable NSURL *)effectiveModTargetURLForGame:(LCMHGameEntry *)game;
 

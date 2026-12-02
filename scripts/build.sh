@@ -8,6 +8,7 @@ mkdir -p build dist logs
 VERSION="$(tr -d '[:space:]' < VERSION)"
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo 'dev')"
 OUTPUT="$PROJECT_DIR/build/LCModHub.dylib"
+IOS_PREFIX="$PROJECT_DIR/build/deps/ios"
 
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 if [[ ! -d "$DEVELOPER_DIR" ]]; then
@@ -19,6 +20,9 @@ echo "=== Toolchain ==="
 xcodebuild -version
 SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
 echo "iPhoneOS SDK: $SDK_PATH"
+
+echo "=== Building static libarchive + liblzma (RAR4/RAR5/7Z/TAR/ZIP) ==="
+bash "$PROJECT_DIR/scripts/build_deps.sh"
 
 echo "=== Running host-side unit tests ==="
 bash "$PROJECT_DIR/scripts/run_host_tests.sh"
@@ -35,18 +39,19 @@ xcrun --sdk iphoneos clang \
   -Wall -Wextra \
   -Wno-unused-parameter \
   -Wno-deprecated-declarations \
+  -DLCMH_USE_LIBARCHIVE=1 \
   -DLCMH_BUILD_COMMIT="@\"${COMMIT}\"" \
+  -I"$IOS_PREFIX/include" \
   -framework Foundation \
   -framework UIKit \
   -framework QuartzCore \
   -framework CoreGraphics \
   -framework UniformTypeIdentifiers \
   -framework WebKit \
-  -lz \
-  -install_name @rpath/LCModHub.dylib \
   Sources/LCMHCommon.m \
   Sources/LCMHZipArchive.m \
   Sources/LCMHREEngineConverter.m \
+  Sources/LCMHEventQuestUnlocker.m \
   Sources/LCMHHostBridge.m \
   Sources/LCMHModManager.m \
   Sources/LCMHNexusClient.m \
@@ -54,6 +59,10 @@ xcrun --sdk iphoneos clang \
   Sources/LCMHNexusModDetailVC.m \
   Sources/LCMHHubViewController.m \
   Sources/LCMHEntry.m \
+  "$IOS_PREFIX/lib/libarchive.a" \
+  "$IOS_PREFIX/lib/liblzma.a" \
+  -lz \
+  -install_name @rpath/LCModHub.dylib \
   -o "$OUTPUT"
 set +x
 

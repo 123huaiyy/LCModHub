@@ -79,7 +79,7 @@
     tipLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
     tipLabel.textColor = UIColor.labelColor;
     tipLabel.numberOfLines = 0;
-    tipLabel.text = @"登录您的 N 网账号后点击「Slow Download」即可自动拦截下载并转换安装（若出现人机验证请在网页内自行完成）。";
+    tipLabel.text = @"登录账号并点击下载（如 N网 Slow Download / 3DM / 香蕉网 / GitHub）后，ZIP / RAR / 7Z / PAK / 存档将被自动拦截接管并直接解压安装！";
     [tipBar addSubview:tipLabel];
 
     self.pageProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleBar];
@@ -222,7 +222,7 @@ decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
         return;
     }
     NSString *pathExt = navigationAction.request.URL.pathExtension.lowercaseString;
-    if ([@[@"zip", @"rar", @"7z", @"pak", @"nro"] containsObject:pathExt]) {
+    if ([@[@"zip", @"rar", @"7z", @"tar", @"gz", @"tgz", @"xz", @"txz", @"pak", @"nro", @"bin"] containsObject:pathExt]) {
         decisionHandler(WKNavigationActionPolicyDownload);
         return;
     }

@@ -12,6 +12,7 @@ typedef NS_ENUM(NSInteger, LCMHZipErrorCode) {
     LCMHZipErrorDecompressionFailed = 5,
     LCMHZipErrorCRCMismatch = 6,
     LCMHZipErrorIOFailed = 7,
+    LCMHZipErrorEncryptedArchive = 8,
 };
 
 @interface LCMHZipLimits : NSObject
@@ -23,8 +24,16 @@ typedef NS_ENUM(NSInteger, LCMHZipErrorCode) {
 
 @interface LCMHZipArchive : NSObject
 
-/// Streams a ZIP archive directly to disk with path-traversal protection, symlink blocking,
-/// Windows backslash normalization, CRC32 validation, and low peak RAM usage.
+/// Universal safe streaming extractor supporting .zip, .rar (RAR4 & RAR5), .7z (LZMA/LZMA2),
+/// and .tar / .tar.gz / .tar.xz via statically linked libarchive + liblzma + libz.
+/// Enforces path-traversal protection, symlink blocking, Windows backslash normalization, and size limits.
++ (BOOL)extractArchiveAtURL:(NSURL *)archiveURL
+             toDirectoryURL:(NSURL *)destDir
+                     limits:(nullable LCMHZipLimits *)limits
+                   progress:(nullable void (^)(NSUInteger extractedCount, NSUInteger totalCount))progress
+                      error:(NSError **)error;
+
+/// Legacy ZIP entry point (delegates to native fast streaming ZIP extractor with libarchive fallback).
 + (BOOL)extractZipAtURL:(NSURL *)zipURL
          toDirectoryURL:(NSURL *)destDir
                  limits:(nullable LCMHZipLimits *)limits
@@ -35,6 +44,9 @@ typedef NS_ENUM(NSInteger, LCMHZipErrorCode) {
 + (BOOL)createZipAtURL:(NSURL *)zipURL
            fromEntries:(NSDictionary<NSString *, NSData *> *)entries
                  error:(NSError **)error;
+
+/// Returns YES if built with statically linked libarchive (RAR4/RAR5/7z/TAR/ZIP).
++ (BOOL)supportsUniversalFormats;
 
 @end
 

@@ -2,6 +2,8 @@
 #import "LCMHCommon.h"
 #import "LCMHModManager.h"
 #import "LCMHNexusWebDownloadVC.h"
+#import "LCMHEventQuestUnlocker.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #pragma mark - LCMHNexusModDetailVC
 
@@ -33,7 +35,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.title = @"Mod 详情";
+    self.title = (self.modItem.source == LCMHWorkshopSourceGameBanana) ? @"香蕉网 Mod 详情" : @"N 网 Mod 详情";
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
                                                                              style:UIBarButtonItemStylePlain
@@ -49,7 +51,7 @@
     self.tableView.dataSource = self;
     self.tableView.delegate = self;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 76;
+    self.tableView.estimatedRowHeight = 82;
     [self.view addSubview:self.tableView];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -65,7 +67,7 @@
 
 - (void)buildHeaderView {
     CGFloat w = self.view.bounds.size.width > 0 ? self.view.bounds.size.width : 375.0;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 300)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 340)];
 
     self.bannerImageView = [UIImageView new];
     self.bannerImageView.translatesAutoresizingMaskIntoConstraints = NO;
@@ -85,41 +87,42 @@
 
     UILabel *metaLabel = [UILabel new];
     metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    metaLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    metaLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
     metaLabel.textColor = UIColor.secondaryLabelColor;
-    metaLabel.text = [NSString stringWithFormat:@"作者：%@  ·  推荐 %ld  ·  下载 %ld",
+    NSString *srcName = (self.modItem.source == LCMHWorkshopSourceGameBanana) ? @"香蕉网 (免登录直链)" : @"NexusMods";
+    metaLabel.text = [NSString stringWithFormat:@"%@ · 作者：%@ · 👍 %ld · 分类：%@",
+                      srcName,
                       self.modItem.author.length ? self.modItem.author : @"未知",
                       (long)self.modItem.endorsements,
-                      (long)self.modItem.downloads];
+                      self.modItem.categoryName.length ? self.modItem.categoryName : @"通用"];
     [header addSubview:metaLabel];
 
-    UILabel *compatBadge = [UILabel new];
-    compatBadge.translatesAutoresizingMaskIntoConstraints = NO;
-    compatBadge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-    compatBadge.numberOfLines = 0;
-    LCMHModAdapterType adapter = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
-    if (adapter == LCMHModAdapterMHRise) {
-        if (self.modItem.switchCompatHint == LCMHSwitchCompatLikelyPCScript) {
-            compatBadge.text = @"⚠️ 检测到 REFramework / Lua / DLL 关键词：Switch(nxnative) 无法运行 PC 脚本，仅模型/贴图/资产类 Mod 可自动转换。";
-            compatBadge.textColor = UIColor.systemOrangeColor;
-        } else if (self.modItem.switchCompatHint == LCMHSwitchCompatLikelyAssets) {
-            compatBadge.text = @"✅ 疑似模型/贴图/外观类资产 Mod：下载松散版（Fluffy / natives/STM）后可自动转 Switch .tex.28 并打包 .pak！";
-            compatBadge.textColor = UIColor.systemGreenColor;
-        } else {
-            compatBadge.text = @"ℹ️ MHRise 提示：请优先选择松散文件（Fluffy / natives/STM）ZIP，本工具会自动完成 PC->Switch 转换。";
-            compatBadge.textColor = UIColor.systemTealColor;
-        }
-    } else {
-        compatBadge.text = [NSString stringWithFormat:@"🎯 安装目标：%@ (Documents/%@)",
-                            self.targetGame.displayName,
-                            [[LCMHModManager sharedManager] effectiveModSubdirForGame:self.targetGame]];
-        compatBadge.textColor = UIColor.systemTealColor;
-    }
-    [header addSubview:compatBadge];
+    // 3-Tier Compatibility Diagnosis Card
+    UIView *compatCard = [UIView new];
+    compatCard.translatesAutoresizingMaskIntoConstraints = NO;
+    compatCard.layer.cornerRadius = 12;
+    compatCard.layer.borderWidth = 0.8;
+    UIColor *accent = (self.modItem.compatLevel == LCMHCompatIncompatible) ? UIColor.systemRedColor
+                    : (self.modItem.compatLevel == LCMHCompatLikelyCompatible) ? UIColor.systemGreenColor
+                    : UIColor.systemOrangeColor;
+    compatCard.backgroundColor = [accent colorWithAlphaComponent:0.12];
+    compatCard.layer.borderColor = [accent colorWithAlphaComponent:0.4].CGColor;
+    [header addSubview:compatCard];
+
+    UILabel *compatLabel = [UILabel new];
+    compatLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    compatLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    compatLabel.textColor = accent;
+    compatLabel.numberOfLines = 0;
+    compatLabel.text = [NSString stringWithFormat:@"%@：%@\n🎯 目标游戏：%@（已内置自动解压 ZIP / RAR / 7Z）",
+                        self.modItem.compatBadgeText.length ? self.modItem.compatBadgeText : @"兼容性评估",
+                        self.modItem.compatReason,
+                        self.targetGame.displayName];
+    [compatCard addSubview:compatLabel];
 
     UILabel *summaryLabel = [UILabel new];
     summaryLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    summaryLabel.font = [UIFont systemFontOfSize:13.5];
+    summaryLabel.font = [UIFont systemFontOfSize:13];
     summaryLabel.textColor = UIColor.secondaryLabelColor;
     summaryLabel.numberOfLines = 4;
     summaryLabel.text = self.modItem.summary.length > 0 ? self.modItem.summary : @"（作者未提供简介）";
@@ -129,7 +132,7 @@
         [self.bannerImageView.topAnchor constraintEqualToAnchor:header.topAnchor constant:12],
         [self.bannerImageView.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
         [self.bannerImageView.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
-        [self.bannerImageView.heightAnchor constraintEqualToConstant:172],
+        [self.bannerImageView.heightAnchor constraintEqualToConstant:168],
 
         [titleLabel.topAnchor constraintEqualToAnchor:self.bannerImageView.bottomAnchor constant:12],
         [titleLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
@@ -139,11 +142,16 @@
         [metaLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
         [metaLabel.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
 
-        [compatBadge.topAnchor constraintEqualToAnchor:metaLabel.bottomAnchor constant:8],
-        [compatBadge.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
-        [compatBadge.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [compatCard.topAnchor constraintEqualToAnchor:metaLabel.bottomAnchor constant:10],
+        [compatCard.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [compatCard.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
 
-        [summaryLabel.topAnchor constraintEqualToAnchor:compatBadge.bottomAnchor constant:8],
+        [compatLabel.topAnchor constraintEqualToAnchor:compatCard.topAnchor constant:8],
+        [compatLabel.bottomAnchor constraintEqualToAnchor:compatCard.bottomAnchor constant:-8],
+        [compatLabel.leadingAnchor constraintEqualToAnchor:compatCard.leadingAnchor constant:10],
+        [compatLabel.trailingAnchor constraintEqualToAnchor:compatCard.trailingAnchor constant:-10],
+
+        [summaryLabel.topAnchor constraintEqualToAnchor:compatCard.bottomAnchor constant:8],
         [summaryLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
         [summaryLabel.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
         [summaryLabel.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-10],
@@ -166,18 +174,29 @@
     self.loadError = nil;
     [self.tableView reloadData];
 
+    LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
     __weak typeof(self) weakSelf = self;
-    [[LCMHNexusClient sharedClient] fetchFilesForModId:self.modItem.modId
-                                                gameId:self.modItem.gameId
-                                            completion:^(NSArray<LCMHNexusModFile *> *files, NSError *error) {
-        weakSelf.loadingFiles = NO;
-        if (error) {
-            weakSelf.loadError = error.localizedDescription;
-        } else {
-            weakSelf.files = files ?: @[];
-        }
-        [weakSelf.tableView reloadData];
-    }];
+
+    if (self.modItem.source == LCMHWorkshopSourceGameBanana) {
+        [[LCMHNexusClient sharedClient] fetchGameBananaFilesForModId:self.modItem.modId
+                                                       targetAdapter:ad
+                                                          completion:^(NSArray<LCMHNexusModFile *> *files, NSString *fullSummary, NSError *error) {
+            weakSelf.loadingFiles = NO;
+            if (error) weakSelf.loadError = error.localizedDescription;
+            else weakSelf.files = files ?: @[];
+            [weakSelf.tableView reloadData];
+        }];
+    } else {
+        [[LCMHNexusClient sharedClient] fetchFilesForModId:self.modItem.modId
+                                                    gameId:self.modItem.gameId
+                                             targetAdapter:ad
+                                                completion:^(NSArray<LCMHNexusModFile *> *files, NSError *error) {
+            weakSelf.loadingFiles = NO;
+            if (error) weakSelf.loadError = error.localizedDescription;
+            else weakSelf.files = files ?: @[];
+            [weakSelf.tableView reloadData];
+        }];
+    }
 }
 
 - (void)closeTapped {
@@ -186,16 +205,44 @@
 }
 
 - (void)openWebPageTapped {
-    NSString *urlStr = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld?tab=files",
-                        self.modItem.gameDomain, (long)self.modItem.modId];
+    NSString *urlStr = self.modItem.profileUrl.length > 0
+        ? self.modItem.profileUrl
+        : [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld?tab=files",
+           self.modItem.gameDomain, (long)self.modItem.modId];
     NSURL *url = [NSURL URLWithString:urlStr];
-    if (!url) return;
-    [self presentWebDownloaderForURL:url expectedFileName:nil fileVersion:nil];
+    if (url) [self presentWebDownloaderForURL:url expectedFileName:nil fileVersion:nil];
 }
 
 #pragma mark - Download & Auto-Install Flow
 
+- (void)confirmAndDownloadFile:(LCMHNexusModFile *)file {
+    if (self.modItem.compatLevel == LCMHCompatIncompatible || file.fileCompatLevel == LCMHCompatIncompatible) {
+        UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"⚠️ 检测到该 Mod 大概率不兼容 iOS"
+                                                                      message:[NSString stringWithFormat:@"%@\n\n仍要强制下载尝试吗？", self.modItem.compatReason]
+                                                               preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [warn addAction:[UIAlertAction actionWithTitle:@"取消（推荐）" style:UIAlertActionStyleCancel handler:nil]];
+        [warn addAction:[UIAlertAction actionWithTitle:@"仍要下载" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [weakSelf startDownloadForFile:file];
+        }]];
+        [self presentViewController:warn animated:YES completion:nil];
+        return;
+    }
+    [self startDownloadForFile:file];
+}
+
 - (void)startDownloadForFile:(LCMHNexusModFile *)file {
+    // 1. GameBanana direct CDN URL (Zero login, 1-tap instant download!)
+    if (file.directDownloadUrl.length > 0) {
+        NSURL *dl = [NSURL URLWithString:file.directDownloadUrl];
+        if (dl) {
+            [self showProgressAlertTitle:@"正在从香蕉网高速直链下载…" message:file.name];
+            [self downloadDirectlyFromURL:dl file:file];
+            return;
+        }
+    }
+
+    // 2. NexusMods Premium API Key or Free built-in WebView
     NSString *apiKey = [LCMHModManager sharedManager].nexusApiKey;
     NSString *webUrlStr = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld?tab=files&file_id=%ld",
                            self.modItem.gameDomain, (long)self.modItem.modId, (long)file.fileId];
@@ -213,7 +260,6 @@
             if (downloadURL) {
                 [weakSelf downloadDirectlyFromURL:downloadURL file:file];
             } else {
-                // Gracefully fall back to built-in WebView for Free-tier keys (403)
                 [weakSelf dismissProgressAlertWithCompletion:^{
                     if (webURL) {
                         [weakSelf presentWebDownloaderForURL:webURL
@@ -247,7 +293,7 @@
         weakSelf.activeDownloadTask = nil;
         if (!localFileURL || error) {
             [weakSelf dismissProgressAlertWithCompletion:^{
-                [weakSelf showAlertTitle:@"下载失败" message:error.localizedDescription ?: @"请重试或使用内置浏览器下载。"];
+                [weakSelf showAlertTitle:@"下载失败" message:error.localizedDescription ?: @"请重试或点击右上角「网页打开」下载。"];
             }];
             return;
         }
@@ -263,7 +309,7 @@
                                                                       expectedFileName:expectedName];
     __weak typeof(self) weakSelf = self;
     webVC.onDownloadCompleted = ^(NSURL *localFileURL, NSString *suggestedFileName) {
-        [weakSelf showProgressAlertTitle:@"下载完成，正在安装…" message:suggestedFileName];
+        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:suggestedFileName];
         [weakSelf installDownloadedLocalFile:localFileURL version:version];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:webVC];
@@ -283,7 +329,6 @@
                                             progress:^(NSString *statusText) {
         weakSelf.progressAlert.message = statusText;
     } completion:^(LCMHModRecord *record, NSError *error) {
-        // Clean up temporary download file after staging
         [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
         [weakSelf dismissProgressAlertWithCompletion:^{
             if (!record || error) {
@@ -318,10 +363,7 @@
 }
 
 - (void)dismissProgressAlertWithCompletion:(void (^)(void))completion {
-    if (!self.progressAlert) {
-        if (completion) completion();
-        return;
-    }
+    if (!self.progressAlert) { if (completion) completion(); return; }
     UIAlertController *ac = self.progressAlert;
     self.progressAlert = nil;
     [ac dismissViewControllerAnimated:YES completion:completion];
@@ -333,11 +375,7 @@
     [self presentViewController:ac animated:YES completion:nil];
 }
 
-#pragma mark - UITableViewDataSource & Delegate
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
+#pragma mark - UITableView
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return [NSString stringWithFormat:@"可下载文件 (%lu)", (unsigned long)self.files.count];
@@ -351,14 +389,14 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.loadingFiles) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.textLabel.text = @"正在从 N 网加载文件列表…";
+        c.textLabel.text = @"正在加载文件列表…";
         c.textLabel.textColor = UIColor.secondaryLabelColor;
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         return c;
     }
     if (self.loadError) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-        c.textLabel.text = @"加载文件列表失败（点击重试）";
+        c.textLabel.text = @"加载失败（点击重试）";
         c.detailTextLabel.text = self.loadError;
         c.detailTextLabel.numberOfLines = 0;
         return c;
@@ -366,55 +404,47 @@
     if (self.files.count == 0) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
         c.textLabel.text = @"未返回公开文件条目";
-        c.detailTextLabel.text = @"可点击右上角「网页打开」直接访问该 Mod 的 N 网下载页。";
+        c.detailTextLabel.text = @"请点击右上角「网页打开」访问下载页，下载会自动接管。";
         c.detailTextLabel.numberOfLines = 0;
         return c;
     }
 
-    static NSString *rid = @"LCMHFileCell";
+    static NSString *rid = @"LCMHFileCellV2";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:rid];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
-    }
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
     LCMHNexusModFile *f = self.files[(NSUInteger)indexPath.row];
     NSString *catTag = [f.category isEqualToString:@"MAIN"] ? @"[主文件] " :
                        [f.category isEqualToString:@"UPDATE"] ? @"[更新] " :
                        [f.category isEqualToString:@"OPTIONAL"] ? @"[可选] " : @"";
-    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    cell.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
     cell.textLabel.numberOfLines = 2;
     cell.textLabel.text = [NSString stringWithFormat:@"%@%@", catTag, f.name];
 
-    NSString *ver = f.version.length ? [NSString stringWithFormat:@"v%@", f.version] : @"";
+    NSString *ver = f.version.length ? f.version : f.category;
     NSString *sz = f.sizeInBytes > 0 ? LCMHFormatBytes(f.sizeInBytes) : @"大小未知";
-    NSString *extHint = f.uri.pathExtension.lowercaseString;
-    NSString *archiveNote = ([extHint isEqualToString:@"rar"] || [extHint isEqualToString:@"7z"])
-        ? [NSString stringWithFormat:@" · .%@ (下载后建议用 DZIP 解压)", extHint]
-        : @"";
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     cell.detailTextLabel.numberOfLines = 2;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@%@", ver.length ? ver : f.category, sz, archiveNote];
+    cell.detailTextLabel.textColor = (f.fileCompatLevel == LCMHCompatIncompatible) ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@", ver, sz, f.fileCompatNote ?: @""];
 
     UIImageView *dlIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"]];
-    dlIcon.tintColor = UIColor.systemTealColor;
+    dlIcon.tintColor = (f.fileCompatLevel == LCMHCompatIncompatible) ? UIColor.systemRedColor : UIColor.systemTealColor;
     cell.accessoryView = dlIcon;
     return cell;
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (self.loadError) {
-        [self loadModFiles];
-        return;
-    }
+    if (self.loadError) { [self loadModFiles]; return; }
     if (self.loadingFiles || indexPath.row >= (NSInteger)self.files.count) return;
-    [self startDownloadForFile:self.files[(NSUInteger)indexPath.row]];
+    [self confirmAndDownloadFile:self.files[(NSUInteger)indexPath.row]];
 }
 
 @end
 
-#pragma mark - LCMHNexusGameSearchVC
+#pragma mark - LCMHNexusGameSearchVC (Supports NexusMods & GameBanana)
 
 @interface LCMHNexusGameSearchVC () <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+@property (nonatomic, assign) LCMHWorkshopSource source;
 @property (nonatomic, copy, nullable) NSString *initialQuery;
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UITableView *tableView;
@@ -424,9 +454,10 @@
 
 @implementation LCMHNexusGameSearchVC
 
-- (instancetype)initWithInitialQuery:(nullable NSString *)initialQuery {
+- (instancetype)initWithSource:(LCMHWorkshopSource)source initialQuery:(nullable NSString *)initialQuery {
     self = [super initWithNibName:nil bundle:nil];
     if (self) {
+        _source = source;
         _initialQuery = initialQuery;
         _results = @[];
     }
@@ -436,7 +467,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.title = @"绑定 N 网游戏（全站搜索）";
+    self.title = (self.source == LCMHWorkshopSourceGameBanana) ? @"绑定香蕉网游戏（全站搜）" : @"绑定 N 网游戏（全站搜）";
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
                                                                              style:UIBarButtonItemStylePlain
@@ -445,7 +476,7 @@
 
     self.searchBar = [UISearchBar new];
     self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
-    self.searchBar.placeholder = @"输入英文游戏名，如 Monster Hunter / Elden / RimWorld…";
+    self.searchBar.placeholder = @"输入英文游戏名，如 Monster Hunter / Hollow / RimWorld…";
     self.searchBar.delegate = self;
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
     self.searchBar.text = self.initialQuery;
@@ -469,71 +500,87 @@
         [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
 
-    if (self.initialQuery.length > 0) {
-        [self performSearch:self.initialQuery];
-    } else {
-        // Show curated popular games immediately before searching
-        [self populateRecommendedGames];
-    }
+    if (self.initialQuery.length > 0) [self performSearch:self.initialQuery];
+    else [self populateRecommendedGames];
 }
 
 - (void)populateRecommendedGames {
-    NSArray<NSDictionary *> *presets = @[
-        @{@"id": @4095, @"d": @"monsterhunterrise",   @"n": @"Monster Hunter Rise",       @"m": @3400},
-        @{@"id": @2531, @"d": @"monsterhunterworld",  @"n": @"Monster Hunter: World",     @"m": @6700},
-        @{@"id": @6993, @"d": @"monsterhunterwilds",  @"n": @"Monster Hunter Wilds",      @"m": @4100},
-        @{@"id": @2432, @"d": @"darksoulsremastered", @"n": @"Dark Souls Remastered",     @"m": @900},
-        @{@"id": @793,  @"d": @"dyinglight",          @"n": @"Dying Light",               @"m": @600},
-        @{@"id": @804,  @"d": @"darkestdungeon",      @"n": @"Darkest Dungeon",           @"m": @1500},
-        @{@"id": @424,  @"d": @"rimworld",            @"n": @"Rimworld",                  @"m": @900},
-        @{@"id": @8916, @"d": @"slaythespire2",       @"n": @"Slay The Spire II",         @"m": @100},
-        @{@"id": @2342, @"d": @"slaythespire",        @"n": @"Slay the Spire",            @"m": @200},
-        @{@"id": @1950, @"d": @"nierautomata",        @"n": @"NieR: Automata",            @"m": @650},
-        @{@"id": @5113, @"d": @"hogwartslegacy",      @"n": @"Hogwarts Legacy",           @"m": @2100},
-        @{@"id": @1303, @"d": @"stardewvalley",       @"n": @"Stardew Valley",            @"m": @22000},
-        @{@"id": @1704, @"d": @"skyrimspecialedition",@"n": @"Skyrim Special Edition",    @"m": @95000},
-        @{@"id": @3333, @"d": @"cyberpunk2077",       @"n": @"Cyberpunk 2077",            @"m": @15000},
-    ];
     NSMutableArray<LCMHNexusGameItem *> *arr = [NSMutableArray array];
-    for (NSDictionary *p in presets) {
-        LCMHNexusGameItem *g = [LCMHNexusGameItem new];
-        g.gameId = [p[@"id"] integerValue];
-        g.domainName = p[@"d"];
-        g.name = p[@"n"];
-        g.modCount = [p[@"m"] integerValue];
-        [arr addObject:g];
+    if (self.source == LCMHWorkshopSourceGameBanana) {
+        NSArray<NSDictionary *> *gbPresets = @[
+            @{@"id": @17088, @"n": @"Monster Hunter Generations Ultimate (MHGU)"},
+            @{@"id": @8898,  @"n": @"Monster Hunter Rise (Switch/PC)"},
+            @{@"id": @19506, @"n": @"Monster Hunter Double Cross (MHXX)"},
+            @{@"id": @6624,  @"n": @"Dark Souls: Remastered"},
+            @{@"id": @6136,  @"n": @"Hollow Knight"},
+            @{@"id": @6246,  @"n": @"Dragon Ball FighterZ"},
+            @{@"id": @16951, @"n": @"Persona 5 Royal"},
+            @{@"id": @7526,  @"n": @"Slay the Spire"},
+            @{@"id": @6129,  @"n": @"Stardew Valley"},
+            @{@"id": @7617,  @"n": @"The Legend of Zelda: Breath of the Wild"},
+        ];
+        for (NSDictionary *p in gbPresets) {
+            LCMHNexusGameItem *g = [LCMHNexusGameItem new];
+            g.source = LCMHWorkshopSourceGameBanana;
+            g.gameId = [p[@"id"] integerValue];
+            g.domainName = [NSString stringWithFormat:@"%ld", (long)g.gameId];
+            g.name = p[@"n"];
+            [arr addObject:g];
+        }
+    } else {
+        NSArray<NSDictionary *> *presets = @[
+            @{@"id": @4095, @"d": @"monsterhunterrise",   @"n": @"Monster Hunter Rise",       @"m": @3400},
+            @{@"id": @2531, @"d": @"monsterhunterworld",  @"n": @"Monster Hunter: World",     @"m": @6700},
+            @{@"id": @6993, @"d": @"monsterhunterwilds",  @"n": @"Monster Hunter Wilds",      @"m": @4100},
+            @{@"id": @2432, @"d": @"darksoulsremastered", @"n": @"Dark Souls Remastered",     @"m": @900},
+            @{@"id": @793,  @"d": @"dyinglight",          @"n": @"Dying Light",               @"m": @600},
+            @{@"id": @804,  @"d": @"darkestdungeon",      @"n": @"Darkest Dungeon",           @"m": @1500},
+            @{@"id": @424,  @"d": @"rimworld",            @"n": @"Rimworld",                  @"m": @900},
+            @{@"id": @8916, @"d": @"slaythespire2",       @"n": @"Slay The Spire II",         @"m": @100},
+            @{@"id": @2342, @"d": @"slaythespire",        @"n": @"Slay the Spire",            @"m": @200},
+            @{@"id": @1950, @"d": @"nierautomata",        @"n": @"NieR: Automata",            @"m": @650},
+            @{@"id": @5113, @"d": @"hogwartslegacy",      @"n": @"Hogwarts Legacy",           @"m": @2100},
+            @{@"id": @1303, @"d": @"stardewvalley",       @"n": @"Stardew Valley",            @"m": @22000},
+            @{@"id": @1704, @"d": @"skyrimspecialedition",@"n": @"Skyrim Special Edition",    @"m": @95000},
+            @{@"id": @3333, @"d": @"cyberpunk2077",       @"n": @"Cyberpunk 2077",            @"m": @15000},
+        ];
+        for (NSDictionary *p in presets) {
+            LCMHNexusGameItem *g = [LCMHNexusGameItem new];
+            g.source = LCMHWorkshopSourceNexus;
+            g.gameId = [p[@"id"] integerValue];
+            g.domainName = p[@"d"];
+            g.name = p[@"n"];
+            g.modCount = [p[@"m"] integerValue];
+            [arr addObject:g];
+        }
     }
     self.results = arr;
     [self.tableView reloadData];
 }
 
 - (void)performSearch:(NSString *)keyword {
-    if (keyword.length == 0) {
-        [self populateRecommendedGames];
-        return;
-    }
+    if (keyword.length == 0) { [self populateRecommendedGames]; return; }
     self.searching = YES;
     [self.tableView reloadData];
     __weak typeof(self) weakSelf = self;
-    [[LCMHNexusClient sharedClient] searchGamesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
-        weakSelf.searching = NO;
-        if (games) weakSelf.results = games;
-        [weakSelf.tableView reloadData];
-    }];
+    if (self.source == LCMHWorkshopSourceGameBanana) {
+        [[LCMHNexusClient sharedClient] searchGameBananaGamesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
+            weakSelf.searching = NO;
+            if (games) weakSelf.results = games;
+            [weakSelf.tableView reloadData];
+        }];
+    } else {
+        [[LCMHNexusClient sharedClient] searchGamesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
+            weakSelf.searching = NO;
+            if (games) weakSelf.results = games;
+            [weakSelf.tableView reloadData];
+        }];
+    }
 }
 
-- (void)cancelTapped {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
-    [searchBar resignFirstResponder];
-    [self performSearch:searchBar.text ?: @""];
-}
-
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
-    if (searchText.length == 0) [self populateRecommendedGames];
-}
+- (void)cancelTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [self performSearch:searchBar.text ?: @""]; }
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { if (searchText.length == 0) [self populateRecommendedGames]; }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (self.searching) return 1;
@@ -541,30 +588,32 @@
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return self.searchBar.text.length > 0 ? @"N 网全站搜索结果" : @"常用热门游戏快捷绑定（上方搜索可查 3000+ 款游戏）";
+    return self.searchBar.text.length > 0 ? @"全站搜索结果" : @"热门游戏快捷绑定（顶部搜索可查全站游戏）";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (self.searching) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.textLabel.text = @"正在查询 NexusMods 游戏库…";
+        c.textLabel.text = @"正在全站检索游戏库…";
         c.textLabel.textColor = UIColor.secondaryLabelColor;
         return c;
     }
     if (self.results.count == 0) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.textLabel.text = @"未找到匹配游戏，请尝试英文名关键词";
+        c.textLabel.text = @"未找到匹配游戏，请尝试英文游戏名";
         c.textLabel.textColor = UIColor.secondaryLabelColor;
         return c;
     }
-    static NSString *rid = @"LCMHGameSearchCell";
+    static NSString *rid = @"LCMHGameSearchCellV2";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:rid];
     if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
     LCMHNexusGameItem *g = self.results[(NSUInteger)indexPath.row];
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     cell.textLabel.text = g.name;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"域名：%@  ·  约 %ld 个 Mod", g.domainName, (long)g.modCount];
+    cell.detailTextLabel.text = (g.source == LCMHWorkshopSourceGameBanana)
+        ? [NSString stringWithFormat:@"GameBanana ID: %ld（免登录直链下载）", (long)g.gameId]
+        : [NSString stringWithFormat:@"域名：%@ · 约 %ld 个 Mod", g.domainName, (long)g.modCount];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
@@ -574,9 +623,249 @@
     if (self.searching || indexPath.row >= (NSInteger)self.results.count) return;
     LCMHNexusGameItem *item = self.results[(NSUInteger)indexPath.row];
     void (^cb)(LCMHNexusGameItem *) = self.onGameSelected;
-    [self dismissViewControllerAnimated:YES completion:^{
-        if (cb) cb(item);
-    }];
+    [self dismissViewControllerAnimated:YES completion:^{ if (cb) cb(item); }];
+}
+
+@end
+
+#pragma mark - LCMHEventQuestVC (MHGU & MHRise 16.0.2 Offline Event Quest Unlocker)
+
+@interface LCMHEventQuestVC () <UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate>
+@property (nonatomic, strong) LCMHGameEntry *game;
+@property (nonatomic, assign) LCMHModAdapterType adapter;
+@property (nonatomic, strong, nullable) LCMHMHGUEventStatus *mhguStatus;
+@property (nonatomic, strong, nullable) LCMHMHRiseSaveStatus *mhriseStatus;
+@property (nonatomic, assign) BOOL pendingPreserveHunterProgress;
+@property (nonatomic, strong) UITableView *tableView;
+@end
+
+@implementation LCMHEventQuestVC
+
+- (instancetype)initWithGame:(LCMHGameEntry *)game {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _game = game;
+        _adapter = [[LCMHModManager sharedManager] effectiveAdapterForGame:game];
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.title = (self.adapter == LCMHModAdapterMHGU) ? @"MHGU 离线全活动任务" : @"崛起 16.0.2 离线全活动任务";
+
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成"
+                                                                             style:UIBarButtonItemStyleDone
+                                                                            target:self
+                                                                            action:@selector(closeTapped)];
+
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tableView.dataSource = self;
+    self.tableView.delegate = self;
+    [self.view addSubview:self.tableView];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+    [self refreshStatus];
+}
+
+- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)refreshStatus {
+    if (self.adapter == LCMHModAdapterMHGU) {
+        self.mhguStatus = [LCMHEventQuestUnlocker inspectMHGUStatusForGame:self.game];
+    } else {
+        self.mhriseStatus = [LCMHEventQuestUnlocker inspectMHRiseStatusForGame:self.game];
+    }
+    [self.tableView reloadData];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return @"当前存档活动任务状态";
+    if (section == 1) return @"离线解锁操作（自动备份，绝不丢档）";
+    return @"在线获取满活动供体存档 / 解锁包";
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 0) {
+        return (self.adapter == LCMHModAdapterMHGU)
+            ? @"原理：MHGU 全部 160 个活动任务、40 个挑战任务、配信艾露猫与道具包都保存在 system 存档的 DLC 区域（0xB2A5 与 0xC000 段）。无损注入仅替换这两段，绝对不触碰你的 3 个猎人角色进度，断网即可在集会所全部游玩！"
+            : @"原理：崛起 16.0.2 游戏本体 RomFS 已含全部活动任务，通过纯 C 解析 Switch DSSS v2 存档，只将供体的活动任务与配信特典数据段（0x1F613294 / 0xA81238C6）无损移植进你的猎人槽位，完全保留你的装备/HR/MR/箱子进度，绕过任天堂服务器离线直玩！";
+    }
+    return nil;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return 1;
+    if (section == 1) return (self.adapter == LCMHModAdapterMHGU) ? 2 : 3;
+    return 2;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.textLabel.numberOfLines = 0;
+    c.detailTextLabel.numberOfLines = 0;
+
+    if (indexPath.section == 0) {
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+        if (self.adapter == LCMHModAdapterMHGU) {
+            c.textLabel.text = self.mhguStatus.statusDescription ?: @"检查中…";
+            c.detailTextLabel.text = self.mhguStatus.activeSystemSaveURL ? self.mhguStatus.activeSystemSaveURL.lastPathComponent : @"尚未生成 system 存档";
+        } else {
+            c.textLabel.text = self.mhriseStatus.statusDescription ?: @"检查中…";
+            c.detailTextLabel.text = self.mhriseStatus.saveDirectoryURL ? @"路径：Documents/save/（Switch DSSS v2）" : @"未找到存档目录";
+        }
+        return c;
+    }
+
+    if (indexPath.section == 1) {
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        if (self.adapter == LCMHModAdapterMHGU) {
+            if (indexPath.row == 0) {
+                c.textLabel.text = @"🎁 导入 MHGU 满活动供体存档（保留我的猎人进度）";
+                c.textLabel.textColor = UIColor.systemTealColor;
+                c.detailTextLabel.text = @"支持裸 system 文件或 .zip / .rar / .7z，自动备份并同步写入 bonus/system";
+            } else {
+                c.textLabel.text = @"↩️ 一键恢复 MHGU 原存档备份";
+                c.textLabel.textColor = self.mhguStatus.hasBackup ? UIColor.systemOrangeColor : UIColor.tertiaryLabelColor;
+                c.detailTextLabel.text = self.mhguStatus.hasBackup ? @"发现 system.lcmodhub.bak，随时可无损回退" : @"暂无备份（首次注入时自动创建）";
+            }
+        } else {
+            if (indexPath.row == 0) {
+                c.textLabel.text = @"🎁 无损移植 16.0.2 满活动任务（保留我的猎人进度）";
+                c.textLabel.textColor = UIColor.systemTealColor;
+                c.detailTextLabel.text = @"选择 Switch 16.0.2 满活动存档 (.zip/.rar/.7z/.bin)，只合并活动任务与特典段";
+            } else if (indexPath.row == 1) {
+                c.textLabel.text = @"📂 导入完整 Switch 16.0.2 满活动存档（自动备份原档）";
+                c.detailTextLabel.text = @"适合新开档或想直接体验全解锁存档，原存档自动备份到 save_lcmodhub_backup";
+            } else {
+                c.textLabel.text = @"↩️ 一键恢复崛起原存档备份";
+                c.textLabel.textColor = self.mhriseStatus.hasBackup ? UIColor.systemOrangeColor : UIColor.tertiaryLabelColor;
+                c.detailTextLabel.text = self.mhriseStatus.hasBackup ? @"发现 save_lcmodhub_backup，随时可回退" : @"暂无备份（首次修改时自动创建）";
+            }
+        }
+        return c;
+    }
+
+    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    if (indexPath.row == 0) {
+        c.textLabel.text = (self.adapter == LCMHModAdapterMHGU)
+            ? @"🌐 内置浏览器搜 MHGU 满配信 system 供体存档"
+            : @"🌐 内置浏览器搜 崛起 Switch 16.0.2 满活动存档";
+        c.detailTextLabel.text = @"网页里点下载 .zip/.rar/.7z 会自动拦截接管并直接触发无损活动任务注入！";
+    } else {
+        c.textLabel.text = @"📁 在系统「文件」中打开当前游戏存档目录";
+        c.detailTextLabel.text = @"便于手动导出备份或检查存档文件";
+    }
+    return c;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 1) {
+        if (self.adapter == LCMHModAdapterMHGU) {
+            if (indexPath.row == 0) {
+                self.pendingPreserveHunterProgress = YES;
+                [self pickDonorFile];
+            } else if (self.mhguStatus.hasBackup) {
+                NSError *err = nil;
+                BOOL ok = [LCMHEventQuestUnlocker restoreMHGUBackupForGame:self.game error:&err];
+                [self refreshStatus];
+                [self showAlertTitle:ok ? @"已恢复原存档" : @"恢复失败" message:ok ? @"MHGU 原 system 存档已无损还原。" : (err.localizedDescription ?: @"")];
+            }
+        } else {
+            if (indexPath.row == 0) {
+                self.pendingPreserveHunterProgress = YES;
+                [self pickDonorFile];
+            } else if (indexPath.row == 1) {
+                self.pendingPreserveHunterProgress = NO;
+                [self pickDonorFile];
+            } else if (self.mhriseStatus.hasBackup) {
+                NSError *err = nil;
+                BOOL ok = [LCMHEventQuestUnlocker restoreMHRiseBackupForGame:self.game error:&err];
+                [self refreshStatus];
+                [self showAlertTitle:ok ? @"已恢复原存档" : @"恢复失败" message:ok ? @"崛起原 Documents/save 已无损还原。" : (err.localizedDescription ?: @"")];
+            }
+        }
+        return;
+    }
+
+    if (indexPath.section == 2) {
+        if (indexPath.row == 0) {
+            self.pendingPreserveHunterProgress = YES;
+            NSString *searchURL = (self.adapter == LCMHModAdapterMHGU)
+                ? @"https://github.com/search?q=MHGU+bonus+system+DLC+save&type=repositories"
+                : @"https://github.com/search?q=Monster+Hunter+Rise+Switch+16.0.2+save+event+quests&type=repositories";
+            LCMHNexusWebDownloadVC *web = [[LCMHNexusWebDownloadVC alloc] initWithInitialURL:[NSURL URLWithString:searchURL]
+                                                                                   modTitle:@"下载活动任务供体存档"
+                                                                           expectedFileName:@"donor_save.zip"];
+            __weak typeof(self) weakSelf = self;
+            web.onDownloadCompleted = ^(NSURL *localFileURL, NSString *suggestedFileName) {
+                [weakSelf applyDonorURL:localFileURL cleanupTemp:YES];
+            };
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:web];
+            [self presentViewController:nav animated:YES completion:nil];
+        } else {
+            NSURL *dir = (self.adapter == LCMHModAdapterMHGU)
+                ? (self.mhguStatus.activeSystemSaveURL.URLByDeletingLastPathComponent ?: self.game.documentsURL)
+                : (self.mhriseStatus.saveDirectoryURL ?: self.game.documentsURL);
+            if (dir) {
+                [LCMHHostBridge openFolderInFilesApp:dir isShared:self.game.isShared completion:nil];
+            }
+        }
+    }
+}
+
+- (void)pickDonorFile {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData, UTTypeZIP, UTTypeItem, UTTypeFolder]];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *u = urls.firstObject;
+    if (u) [self applyDonorURL:u cleanupTemp:NO];
+}
+
+- (void)applyDonorURL:(NSURL *)url cleanupTemp:(BOOL)cleanupTemp {
+    UIAlertController *busy = [UIAlertController alertControllerWithTitle:@"正在处理离线活动任务…" message:url.lastPathComponent preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:busy animated:YES completion:nil];
+
+    BOOL preserve = self.pendingPreserveHunterProgress;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *summary = nil;
+        NSError *err = nil;
+        BOOL ok = NO;
+        if (self.adapter == LCMHModAdapterMHGU) {
+            ok = [LCMHEventQuestUnlocker applyMHGUDonorFromURL:url toGame:self.game summaryOut:&summary error:&err];
+        } else {
+            ok = [LCMHEventQuestUnlocker applyMHRiseDonorFromURL:url toGame:self.game preserveHunterProgress:preserve summaryOut:&summary error:&err];
+        }
+        if (cleanupTemp) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [busy dismissViewControllerAnimated:YES completion:^{
+                [self refreshStatus];
+                [self showAlertTitle:ok ? @"🎉 离线活动任务解锁成功" : @"处理未完成"
+                             message:ok ? (summary ?: @"完成") : (err.localizedDescription ?: @"请检查所选存档文件")];
+            }];
+        });
+    });
+}
+
+- (void)showAlertTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
 }
 
 @end

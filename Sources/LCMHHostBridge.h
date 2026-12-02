@@ -25,6 +25,8 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
 @property (nonatomic, copy, nullable) NSString *defaultNexusDomain;
 @property (nonatomic, copy, nullable) NSString *defaultNexusGameName;
 @property (nonatomic, assign) NSInteger defaultNexusGameId;
+@property (nonatomic, assign) NSInteger defaultGameBananaGameId;
+@property (nonatomic, copy, nullable) NSString *defaultGameBananaGameName;
 @property (nonatomic, copy) NSString *defaultModSubdir; // Relative to game's Documents/
 @property (nonatomic, copy, nullable) NSString *switchTitleId;
 @property (nonatomic, copy) NSString *engineBadge;

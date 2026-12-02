@@ -5,7 +5,7 @@
 #define LCMH_BUILD_COMMIT @"dev"
 #endif
 
-NSString * const LCMHVersionString = @"1.0.0";
+NSString * const LCMHVersionString = @"1.1.0";
 NSString * const LCMHGitHubRepo = @"123huaiyy/LCModHub";
 NSNotificationName const LCMHModsDidChangeNotification = @"LCMHModsDidChangeNotification";
 NSNotificationName const LCMHSettingsDidChangeNotification = @"LCMHSettingsDidChangeNotification";
@@ -230,10 +230,17 @@ LCMHArchiveFormat LCMHDetectArchiveFormatAtURL(NSURL *fileURL) {
         return LCMHArchiveFormatSwitchNRO;
     }
 
+    // GZIP (1F 8B) or XZ (FD 37 7A 58 5A 00) -> .tar.gz / .tar.xz
+    if ((len >= 2 && b[0] == 0x1F && b[1] == 0x8B) ||
+        (len >= 6 && b[0] == 0xFD && b[1] == 0x37 && b[2] == 0x7A && b[3] == 0x58 && b[4] == 0x5A && b[5] == 0x00)) {
+        return LCMHArchiveFormatTAR;
+    }
+
     NSString *ext = fileURL.pathExtension.lowercaseString;
     if ([ext isEqualToString:@"zip"]) return LCMHArchiveFormatZIP;
     if ([ext isEqualToString:@"rar"]) return LCMHArchiveFormatRAR;
     if ([ext isEqualToString:@"7z"]) return LCMHArchiveFormat7Z;
+    if ([ext isEqualToString:@"tar"] || [ext isEqualToString:@"tgz"] || [ext isEqualToString:@"txz"] || [ext isEqualToString:@"gz"] || [ext isEqualToString:@"xz"]) return LCMHArchiveFormatTAR;
     if ([ext isEqualToString:@"pak"]) return LCMHArchiveFormatKPKAPak;
     if ([ext isEqualToString:@"nro"]) return LCMHArchiveFormatSwitchNRO;
     if ([ext isEqualToString:@"txt"] || [ext isEqualToString:@"pchtxt"]) return LCMHArchiveFormatCheatText;

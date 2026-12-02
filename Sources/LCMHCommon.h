@@ -13,6 +13,7 @@ typedef NS_ENUM(NSInteger, LCMHArchiveFormat) {
     LCMHArchiveFormatZIP,
     LCMHArchiveFormatRAR,
     LCMHArchiveFormat7Z,
+    LCMHArchiveFormatTAR,
     LCMHArchiveFormatKPKAPak,
     LCMHArchiveFormatSwitchNRO,
     LCMHArchiveFormatCheatText,

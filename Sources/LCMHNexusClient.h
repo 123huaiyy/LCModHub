@@ -1,7 +1,14 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import "LCMHHostBridge.h"
 
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, LCMHWorkshopSource) {
+    LCMHWorkshopSourceNexus = 0,
+    LCMHWorkshopSourceGameBanana = 1,
+    LCMHWorkshopSourceWebPortals = 2,
+};
 
 typedef NS_ENUM(NSInteger, LCMHNexusSortMode) {
     LCMHNexusSortEndorsements = 0,
@@ -9,31 +16,40 @@ typedef NS_ENUM(NSInteger, LCMHNexusSortMode) {
     LCMHNexusSortUpdated = 2,
 };
 
-typedef NS_ENUM(NSInteger, LCMHSwitchCompatHint) {
-    LCMHSwitchCompatNeutral = 0,
-    LCMHSwitchCompatLikelyAssets = 1,
-    LCMHSwitchCompatLikelyPCScript = 2,
+typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
+    LCMHCompatLikelyCompatible = 0, // 🟢 大概率可用
+    LCMHCompatNeedsCheck = 1,       // 🟡 需查看确认
+    LCMHCompatIncompatible = 2,     // 🔴 大概率不可用（PC专属注入/修改器）
 };
 
 @interface LCMHNexusGameItem : NSObject
+@property (nonatomic, assign) LCMHWorkshopSource source;
 @property (nonatomic, assign) NSInteger gameId;
-@property (nonatomic, copy) NSString *domainName;
+@property (nonatomic, copy) NSString *domainName; // Nexus domain or GB gameId string
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, assign) NSInteger modCount;
 @end
 
 @interface LCMHNexusModItem : NSObject
+@property (nonatomic, assign) LCMHWorkshopSource source;
 @property (nonatomic, assign) NSInteger modId;
 @property (nonatomic, assign) NSInteger gameId;
 @property (nonatomic, copy) NSString *gameDomain;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *summary;
 @property (nonatomic, copy) NSString *author;
+@property (nonatomic, copy, nullable) NSString *categoryName;
+@property (nonatomic, copy) NSArray<NSString *> *requiredModNames;
 @property (nonatomic, copy, nullable) NSString *pictureUrl;
+@property (nonatomic, copy, nullable) NSString *profileUrl;
 @property (nonatomic, assign) NSInteger endorsements;
 @property (nonatomic, assign) NSInteger downloads;
 @property (nonatomic, copy, nullable) NSString *updatedAt;
-@property (nonatomic, assign) LCMHSwitchCompatHint switchCompatHint;
+
+// Smart 3-tier compatibility evaluation
+@property (nonatomic, assign) LCMHCompatLevel compatLevel;
+@property (nonatomic, copy) NSString *compatBadgeText;
+@property (nonatomic, copy) NSString *compatReason;
 @end
 
 @interface LCMHNexusModFile : NSObject
@@ -43,51 +59,73 @@ typedef NS_ENUM(NSInteger, LCMHSwitchCompatHint) {
 @property (nonatomic, copy) NSString *category;
 @property (nonatomic, copy) NSString *fileDescription;
 @property (nonatomic, copy) NSString *uri;
+@property (nonatomic, copy, nullable) NSString *directDownloadUrl; // GameBanana direct CDN URL!
 @property (nonatomic, assign) uint64_t sizeInBytes;
+@property (nonatomic, assign) LCMHCompatLevel fileCompatLevel;
+@property (nonatomic, copy, nullable) NSString *fileCompatNote;
 @end
 
 @interface LCMHNexusClient : NSObject
 
 + (instancetype)sharedClient;
 
-/// Searches all games on NexusMods via public GraphQL v2 (no API key required).
+#pragma mark - NexusMods (GraphQL v2 + REST v1)
 - (void)searchGamesWithKeyword:(NSString *)keyword
                     completion:(void (^)(NSArray<LCMHNexusGameItem *> * _Nullable games, NSError * _Nullable error))completion;
 
-/// Fetches mods for a given NexusMods game domain with optional search query & pagination (no API key required).
 - (void)fetchModsForDomain:(NSString *)gameDomain
                    keyword:(nullable NSString *)keyword
                   sortMode:(LCMHNexusSortMode)sortMode
+             targetAdapter:(LCMHModAdapterType)adapter
                     offset:(NSInteger)offset
                      count:(NSInteger)count
                 completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable mods,
                                      NSInteger totalCount,
                                      NSError * _Nullable error))completion;
 
-/// Fetches downloadable files for a mod via public GraphQL v2 (no API key required).
 - (void)fetchFilesForModId:(NSInteger)modId
                     gameId:(NSInteger)gameId
+             targetAdapter:(LCMHModAdapterType)adapter
                 completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files, NSError * _Nullable error))completion;
 
-/// Optional Premium API v1 direct download link lookup (returns 403 error if free-tier key).
 - (void)fetchDirectDownloadURLForDomain:(NSString *)gameDomain
                                   modId:(NSInteger)modId
                                  fileId:(NSInteger)fileId
                                  apiKey:(NSString *)apiKey
                              completion:(void (^)(NSURL * _Nullable downloadURL, NSError * _Nullable error))completion;
 
-/// Downloads a direct URL to Downloads/ with live progress.
+#pragma mark - GameBanana (REST API v11 — Zero API Key & Direct CDN Downloads)
+- (void)searchGameBananaGamesWithKeyword:(NSString *)keyword
+                              completion:(void (^)(NSArray<LCMHNexusGameItem *> * _Nullable games, NSError * _Nullable error))completion;
+
+- (void)fetchGameBananaModsForGameId:(NSInteger)gbGameId
+                             keyword:(nullable NSString *)keyword
+                            sortMode:(LCMHNexusSortMode)sortMode
+                       targetAdapter:(LCMHModAdapterType)adapter
+                                page:(NSInteger)page
+                          completion:(void (^)(NSArray<LCMHNexusModItem *> * _Nullable mods,
+                                               BOOL hasMore,
+                                               NSError * _Nullable error))completion;
+
+- (void)fetchGameBananaFilesForModId:(NSInteger)gbModId
+                       targetAdapter:(LCMHModAdapterType)adapter
+                          completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files,
+                                               NSString * _Nullable fullSummary,
+                                               NSError * _Nullable error))completion;
+
+#pragma mark - Downloads, Compatibility & Thumbnails
 - (NSURLSessionDownloadTask *)downloadFileFromURL:(NSURL *)url
                                 suggestedFileName:(NSString *)fileName
                                          progress:(nullable void (^)(double fraction, int64_t written, int64_t total))progress
                                        completion:(void (^)(NSURL * _Nullable localFileURL, NSError * _Nullable error))completion;
 
-/// Async bounded thumbnail loader (purged automatically before game launch / on memory warning).
 - (void)loadThumbnailURL:(nullable NSString *)urlString
               completion:(void (^)(UIImage * _Nullable image))completion;
 - (void)purgeThumbnailCache;
 
-+ (LCMHSwitchCompatHint)inferSwitchCompatForTitle:(NSString *)title summary:(NSString *)summary;
+/// Evaluates compatibility for any mod across MHRise / MHGU / Switch / Generic iOS ports.
++ (void)evaluateCompatibilityForMod:(LCMHNexusModItem *)mod targetAdapter:(LCMHModAdapterType)adapter;
++ (void)evaluateCompatibilityForFile:(LCMHNexusModFile *)file targetAdapter:(LCMHModAdapterType)adapter;
 
 @end
 

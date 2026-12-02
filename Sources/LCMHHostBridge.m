@@ -139,6 +139,8 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusDomain = @"monsterhunterrise";
         entry.defaultNexusGameName = @"Monster Hunter Rise";
         entry.defaultNexusGameId = 4095;
+        entry.defaultGameBananaGameId = 8898;
+        entry.defaultGameBananaGameName = @"Monster Hunter Rise";
         entry.defaultModSubdir = @"mods";
         entry.engineBadge = @"MHRise · PC自动转Switch";
         return;
@@ -152,55 +154,59 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         [combined containsString:@"怪物猎人gu"] ||
         [combined containsString:@"怪物猎人xx"]) {
         entry.defaultAdapter = LCMHModAdapterMHGU;
-        entry.defaultNexusDomain = nil; // MHGU is primarily GameBanana/local RomFS; user can still search N网 freely
+        entry.defaultNexusDomain = nil;
         entry.defaultNexusGameName = nil;
         entry.defaultNexusGameId = 0;
+        entry.defaultGameBananaGameId = 17088;
+        entry.defaultGameBananaGameName = @"Monster Hunter Generations Ultimate";
         entry.defaultModSubdir = @"data/mods";
-        entry.engineBadge = @"MHGU · RomFS/Forge";
+        entry.engineBadge = @"MHGU · 香蕉网/RomFS/活动任务";
         return;
     }
 
-    // 3. Known multiplatform / Switch / PC-port titles (auto-matched to verified NexusMods domains)
+    // 3. Known multiplatform / Switch / PC-port titles (auto-matched to verified NexusMods & GameBanana IDs)
     typedef struct {
         const char *needle;
         const char *domain;
         const char *gameName;
         NSInteger gameId;
+        NSInteger gbGameId;
         const char *subdir;
     } LCMHKnownGameRule;
 
     static const LCMHKnownGameRule kRules[] = {
-        {"darksouls",       "darksoulsremastered", "Dark Souls Remastered", 2432, "mods"},
-        {"dark souls",      "darksoulsremastered", "Dark Souls Remastered", 2432, "mods"},
-        {"黑暗之魂",         "darksoulsremastered", "Dark Souls Remastered", 2432, "mods"},
-        {"dyinglight",      "dyinglight",          "Dying Light",            793, "mods"},
-        {"dying light",     "dyinglight",          "Dying Light",            793, "mods"},
-        {"消逝的光芒",       "dyinglight",          "Dying Light",            793, "mods"},
-        {"darkest",         "darkestdungeon",      "Darkest Dungeon",        804, "mods"},
-        {"暗黑地牢",         "darkestdungeon",      "Darkest Dungeon",        804, "mods"},
-        {"rimworld",        "rimworld",            "Rimworld",               424, "Mods"},
-        {"边缘世界",         "rimworld",            "Rimworld",               424, "Mods"},
-        {"slaythespire2",   "slaythespire2",       "Slay The Spire II",     8916, "mods"},
-        {"杀戮尖塔2",        "slaythespire2",       "Slay The Spire II",     8916, "mods"},
-        {"杀戮尖塔 2",       "slaythespire2",       "Slay The Spire II",     8916, "mods"},
-        {"slaythespire",    "slaythespire",        "Slay the Spire",        2342, "mods"},
-        {"杀戮尖塔",         "slaythespire",        "Slay the Spire",        2342, "mods"},
-        {"nier",            "nierautomata",        "NieR: Automata",        1950, "mods"},
-        {"尼尔",             "nierautomata",        "NieR: Automata",        1950, "mods"},
-        {"hogwarts",        "hogwartslegacy",      "Hogwarts Legacy",       5113, "mods"},
-        {"霍格沃茨",         "hogwartslegacy",      "Hogwarts Legacy",       5113, "mods"},
-        {"stardew",         "stardewvalley",       "Stardew Valley",        1303, "Mods"},
-        {"星露谷",           "stardewvalley",       "Stardew Valley",        1303, "Mods"},
-        {"hollowknight",    "hollowknight",        "Hollow Knight",         2490, "mods"},
-        {"空洞骑士",         "hollowknight",        "Hollow Knight",         2490, "mods"},
-        {"skyrim",          "skyrimspecialedition","Skyrim Special Edition",1704, "mods"},
-        {"witcher",         "witcher3",            "The Witcher 3",          952, "mods"},
-        {"cyberpunk",       "cyberpunk2077",       "Cyberpunk 2077",        3333, "mods"},
-        {"persona5",        "persona5royal",       "Persona 5 Royal",       4945, "mods"},
-        {"fighterz",        "dragonballfighterz",  "Dragon Ball FighterZ",  2310, "mods"},
-        {"龙珠",             "dragonballfighterz",  "Dragon Ball FighterZ",  2310, "mods"},
-        {"ryza",            "atelierryza",         "Atelier Ryza",          3120, "mods"},
-        {"莱莎",             "atelierryza",         "Atelier Ryza",          3120, "mods"},
+        {"darksouls",       "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
+        {"dark souls",      "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
+        {"黑暗之魂",         "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
+        {"dyinglight",      "dyinglight",          "Dying Light",            793,     0, "mods"},
+        {"dying light",     "dyinglight",          "Dying Light",            793,     0, "mods"},
+        {"消逝的光芒",       "dyinglight",          "Dying Light",            793,     0, "mods"},
+        {"darkest",         "darkestdungeon",      "Darkest Dungeon",        804,     0, "mods"},
+        {"暗黑地牢",         "darkestdungeon",      "Darkest Dungeon",        804,     0, "mods"},
+        {"rimworld",        "rimworld",            "Rimworld",               424,     0, "Mods"},
+        {"边缘世界",         "rimworld",            "Rimworld",               424,     0, "Mods"},
+        {"slaythespire2",   "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
+        {"杀戮尖塔2",        "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
+        {"杀戮尖塔 2",       "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
+        {"slaythespire",    "slaythespire",        "Slay the Spire",        2342,  7526, "mods"},
+        {"杀戮尖塔",         "slaythespire",        "Slay the Spire",        2342,  7526, "mods"},
+        {"nier",            "nierautomata",        "NieR: Automata",        1950,     0, "mods"},
+        {"尼尔",             "nierautomata",        "NieR: Automata",        1950,     0, "mods"},
+        {"hogwarts",        "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods"},
+        {"霍格沃茨",         "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods"},
+        {"stardew",         "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods"},
+        {"星露谷",           "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods"},
+        {"hollowknight",    "hollowknight",        "Hollow Knight",         2490,  6136, "mods"},
+        {"空洞骑士",         "hollowknight",        "Hollow Knight",         2490,  6136, "mods"},
+        {"skyrim",          "skyrimspecialedition","Skyrim Special Edition",1704,     0, "mods"},
+        {"witcher",         "witcher3",            "The Witcher 3",          952,     0, "mods"},
+        {"cyberpunk",       "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, "mods"},
+        {"persona5",        "persona5royal",       "Persona 5 Royal",       4945, 16951, "mods"},
+        {"fighterz",        "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods"},
+        {"龙珠",             "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods"},
+        {"ryza",            "atelierryza",         "Atelier Ryza",          3120,     0, "mods"},
+        {"莱莎",             "atelierryza",         "Atelier Ryza",          3120,     0, "mods"},
+        {"pragmata",        "pragmata",            "PRAGMATA",                 0,     0, "mods"},
     };
 
     for (size_t i = 0; i < sizeof(kRules) / sizeof(kRules[0]); i++) {
@@ -209,6 +215,8 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
             entry.defaultNexusDomain = [NSString stringWithUTF8String:kRules[i].domain];
             entry.defaultNexusGameName = [NSString stringWithUTF8String:kRules[i].gameName];
             entry.defaultNexusGameId = kRules[i].gameId;
+            entry.defaultGameBananaGameId = kRules[i].gbGameId;
+            if (kRules[i].gbGameId > 0) entry.defaultGameBananaGameName = entry.defaultNexusGameName;
             entry.defaultModSubdir = [NSString stringWithUTF8String:kRules[i].subdir];
             break;
         }

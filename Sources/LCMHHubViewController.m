@@ -4,9 +4,11 @@
 #import "LCMHModManager.h"
 #import "LCMHNexusClient.h"
 #import "LCMHNexusModDetailVC.h"
+#import "LCMHNexusWebDownloadVC.h"
+#import "LCMHEventQuestUnlocker.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#pragma mark - Workshop Mod Card Cell
+#pragma mark - Workshop Mod Card Cell (3-Tier Compatibility Badge)
 
 @interface LCMHWorkshopCardCell : UICollectionViewCell
 @property (nonatomic, strong) UIImageView *coverView;
@@ -14,7 +16,7 @@
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
 @property (nonatomic, copy, nullable) NSString *currentImageURL;
-- (void)configureWithMod:(LCMHNexusModItem *)mod showSwitchHint:(BOOL)showSwitchHint;
+- (void)configureWithMod:(LCMHNexusModItem *)mod;
 @end
 
 @implementation LCMHWorkshopCardCell
@@ -39,7 +41,7 @@
         self.badgeLabel.translatesAutoresizingMaskIntoConstraints = NO;
         self.badgeLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
         self.badgeLabel.textColor = UIColor.whiteColor;
-        self.badgeLabel.layer.cornerRadius = 7;
+        self.badgeLabel.layer.cornerRadius = 8;
         self.badgeLabel.layer.masksToBounds = YES;
         self.badgeLabel.textAlignment = NSTextAlignmentCenter;
         [self.contentView addSubview:self.badgeLabel];
@@ -62,11 +64,11 @@
             [self.coverView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
             [self.coverView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
             [self.coverView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
-            [self.coverView.heightAnchor constraintEqualToConstant:104],
+            [self.coverView.heightAnchor constraintEqualToConstant:102],
 
             [self.badgeLabel.topAnchor constraintEqualToAnchor:self.coverView.topAnchor constant:6],
             [self.badgeLabel.leadingAnchor constraintEqualToAnchor:self.coverView.leadingAnchor constant:6],
-            [self.badgeLabel.heightAnchor constraintEqualToConstant:18],
+            [self.badgeLabel.heightAnchor constraintEqualToConstant:19],
 
             [self.titleLabel.topAnchor constraintEqualToAnchor:self.coverView.bottomAnchor constant:8],
             [self.titleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
@@ -88,24 +90,20 @@
     self.badgeLabel.hidden = YES;
 }
 
-- (void)configureWithMod:(LCMHNexusModItem *)mod showSwitchHint:(BOOL)showSwitchHint {
+- (void)configureWithMod:(LCMHNexusModItem *)mod {
     self.titleLabel.text = mod.name;
-    self.metaLabel.text = [NSString stringWithFormat:@"👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    self.metaLabel.text = (mod.source == LCMHWorkshopSourceGameBanana)
+        ? [NSString stringWithFormat:@"🍌 👍 %ld · 👁 %ld", (long)mod.endorsements, (long)mod.downloads]
+        : [NSString stringWithFormat:@"👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
 
-    if (showSwitchHint) {
-        if (mod.switchCompatHint == LCMHSwitchCompatLikelyPCScript) {
-            self.badgeLabel.hidden = NO;
-            self.badgeLabel.text = @"  PC脚本⚠️  ";
-            self.badgeLabel.backgroundColor = [UIColor.systemOrangeColor colorWithAlphaComponent:0.88];
-        } else if (mod.switchCompatHint == LCMHSwitchCompatLikelyAssets) {
-            self.badgeLabel.hidden = NO;
-            self.badgeLabel.text = @"  可转Switch  ";
-            self.badgeLabel.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.88];
-        } else {
-            self.badgeLabel.hidden = YES;
-        }
+    self.badgeLabel.hidden = NO;
+    self.badgeLabel.text = [NSString stringWithFormat:@"  %@  ", mod.compatBadgeText.length ? mod.compatBadgeText : @"需确认"];
+    if (mod.compatLevel == LCMHCompatIncompatible) {
+        self.badgeLabel.backgroundColor = [UIColor.systemRedColor colorWithAlphaComponent:0.90];
+    } else if (mod.compatLevel == LCMHCompatLikelyCompatible) {
+        self.badgeLabel.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.88];
     } else {
-        self.badgeLabel.hidden = YES;
+        self.badgeLabel.backgroundColor = [UIColor.systemOrangeColor colorWithAlphaComponent:0.86];
     }
 
     NSString *url = mod.pictureUrl;
@@ -138,17 +136,25 @@
 @property (nonatomic, strong) UIView *installedContainer;
 @property (nonatomic, strong) UITableView *installedTable;
 
-// Tab 1: NexusMods Workshop
+// Tab 1: Multi-Site Workshop (NexusMods | GameBanana | More Sites)
 @property (nonatomic, strong) UIView *workshopContainer;
-@property (nonatomic, strong) UIButton *nexusGameButton;
+@property (nonatomic, strong) UISegmentedControl *siteSourceControl;
+@property (nonatomic, strong) UIButton *siteGameButton;
 @property (nonatomic, strong) UISearchBar *workshopSearchBar;
 @property (nonatomic, strong) UISegmentedControl *sortControl;
+@property (nonatomic, strong) UIButton *compatFilterButton;
+@property (nonatomic, assign) BOOL hideIncompatibleMods;
+
 @property (nonatomic, strong) UICollectionView *workshopCollection;
+@property (nonatomic, strong) UITableView *portalsTable;
 @property (nonatomic, strong) UILabel *workshopStatusLabel;
-@property (nonatomic, strong) NSMutableArray<LCMHNexusModItem *> *workshopMods;
+@property (nonatomic, strong) NSMutableArray<LCMHNexusModItem *> *allWorkshopMods;
+@property (nonatomic, strong) NSArray<LCMHNexusModItem *> *displayedWorkshopMods;
 @property (nonatomic, assign) NSInteger workshopTotalCount;
+@property (nonatomic, assign) NSInteger gbCurrentPage;
+@property (nonatomic, assign) BOOL gbHasMore;
 @property (nonatomic, assign) BOOL workshopLoading;
-@property (nonatomic, copy, nullable) NSString *loadedWorkshopDomain;
+@property (nonatomic, copy, nullable) NSString *loadedWorkshopKey;
 
 // Tab 2: Settings
 @property (nonatomic, strong) UIView *settingsContainer;
@@ -162,7 +168,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
-    self.workshopMods = [NSMutableArray array];
+    self.allWorkshopMods = [NSMutableArray array];
+    self.displayedWorkshopMods = @[];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onModsChanged:) name:LCMHModsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged:) name:LCMHSettingsDidChangeNotification object:nil];
@@ -203,13 +210,13 @@
 
 - (UIMenu *)buildImportMenu {
     __weak typeof(self) weakSelf = self;
-    UIAction *importFile = [UIAction actionWithTitle:@"导入 Mod 文件 (.zip / .pak / .nro / .txt)"
+    UIAction *importFile = [UIAction actionWithTitle:@"导入压缩包 / Mod (.zip/.rar/.7z/.pak/.nro/.txt)"
                                                image:[UIImage systemImageNamed:@"doc.zipper"]
                                           identifier:nil
                                              handler:^(__kindof UIAction *action) {
         [weakSelf openDocumentPickerForFolders:NO];
     }];
-    UIAction *importFolder = [UIAction actionWithTitle:@"导入已解压文件夹（适配 RAR/7Z 解压后）"
+    UIAction *importFolder = [UIAction actionWithTitle:@"导入已解压文件夹"
                                                  image:[UIImage systemImageNamed:@"folder.badge.plus"]
                                             identifier:nil
                                                handler:^(__kindof UIAction *action) {
@@ -221,7 +228,7 @@
                                               handler:^(__kindof UIAction *action) {
         [weakSelf openCurrentGameModsFolder];
     }];
-    return [UIMenu menuWithTitle:@"导入与文件" children:@[importFile, importFolder, openModsDir]];
+    return [UIMenu menuWithTitle:@"导入与文件（内置 ZIP/RAR/7Z 解压）" children:@[importFile, importFolder, openModsDir]];
 }
 
 - (void)rebuildGamePickerMenu {
@@ -229,8 +236,7 @@
         [self.gamePickerButton setTitle:@"未发现已装游戏" forState:UIControlStateNormal];
         return;
     }
-    NSString *title = [NSString stringWithFormat:@"%@ ▾", self.selectedGame.displayName];
-    [self.gamePickerButton setTitle:title forState:UIControlStateNormal];
+    [self.gamePickerButton setTitle:[NSString stringWithFormat:@"%@ ▾", self.selectedGame.displayName] forState:UIControlStateNormal];
     [self.gamePickerButton sizeToFit];
 
     __weak typeof(self) weakSelf = self;
@@ -245,15 +251,17 @@
                                        identifier:nil
                                           handler:^(__kindof UIAction *a) {
             weakSelf.selectedGame = g;
+            // Auto-select GameBanana when switching to MHGU (since MHGU mods live on GameBanana!)
+            if ([[LCMHModManager sharedManager] effectiveAdapterForGame:g] == LCMHModAdapterMHGU &&
+                [[LCMHModManager sharedManager] effectiveNexusDomainForGame:g].length == 0) {
+                weakSelf.siteSourceControl.selectedSegmentIndex = LCMHWorkshopSourceGameBanana;
+            }
             [weakSelf rebuildGamePickerMenu];
             [weakSelf refreshInstalledMods];
             [weakSelf refreshWorkshopForCurrentGameIfNeeded:YES];
             [weakSelf.settingsTable reloadData];
         }];
-        act.discoverabilityTitle = sub;
-        if (@available(iOS 15.0, *)) {
-            act.subtitle = sub;
-        }
+        if (@available(iOS 15.0, *)) act.subtitle = sub;
         act.state = [g.gameKey isEqualToString:self.selectedGame.gameKey] ? UIMenuElementStateOn : UIMenuElementStateOff;
         [actions addObject:act];
     }
@@ -261,7 +269,7 @@
 }
 
 - (void)setupTabsAndContainers {
-    self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"已装 Mod", @"N网工坊", @"设置与适配"]];
+    self.tabControl = [[UISegmentedControl alloc] initWithItems:@[@"已装 Mod", @"Mod 工坊", @"设置与适配"]];
     self.tabControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.tabControl.selectedSegmentIndex = 0;
     [self.tabControl addTarget:self action:@selector(tabChanged:) forControlEvents:UIControlEventValueChanged];
@@ -298,38 +306,53 @@
         [self.installedTable.bottomAnchor constraintEqualToAnchor:self.installedContainer.bottomAnchor],
     ]];
 
-    // Tab 1: Workshop
+    // Tab 1: Multi-Site Workshop
     self.workshopContainer = [UIView new];
     self.workshopContainer.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.workshopContainer];
 
-    self.nexusGameButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.nexusGameButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.nexusGameButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    self.nexusGameButton.backgroundColor = [UIColor.systemTealColor colorWithAlphaComponent:0.15];
-    self.nexusGameButton.tintColor = UIColor.systemTealColor;
-    self.nexusGameButton.layer.cornerRadius = 11;
-    self.nexusGameButton.contentEdgeInsets = UIEdgeInsetsMake(7, 12, 7, 12);
-    [self.nexusGameButton addTarget:self action:@selector(pickNexusGameTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.workshopContainer addSubview:self.nexusGameButton];
+    self.siteSourceControl = [[UISegmentedControl alloc] initWithItems:@[@"N网 (Nexus)", @"香蕉网 (GB)", @"更多主流站"]];
+    self.siteSourceControl.translatesAutoresizingMaskIntoConstraints = NO;
+    self.siteSourceControl.selectedSegmentIndex = 0;
+    [self.siteSourceControl addTarget:self action:@selector(siteSourceChanged) forControlEvents:UIControlEventValueChanged];
+    [self.workshopContainer addSubview:self.siteSourceControl];
+
+    self.siteGameButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.siteGameButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.siteGameButton.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
+    self.siteGameButton.backgroundColor = [UIColor.systemTealColor colorWithAlphaComponent:0.15];
+    self.siteGameButton.tintColor = UIColor.systemTealColor;
+    self.siteGameButton.layer.cornerRadius = 10;
+    self.siteGameButton.contentEdgeInsets = UIEdgeInsetsMake(6, 10, 6, 10);
+    [self.siteGameButton addTarget:self action:@selector(pickSiteGameTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.workshopContainer addSubview:self.siteGameButton];
 
     self.workshopSearchBar = [UISearchBar new];
     self.workshopSearchBar.translatesAutoresizingMaskIntoConstraints = NO;
-    self.workshopSearchBar.placeholder = @"搜索 N 网 Mod（英文关键词，如 armor / hd / weapon）";
+    self.workshopSearchBar.placeholder = @"搜索 Mod（英文关键词，如 armor / hd / skin）";
     self.workshopSearchBar.searchBarStyle = UISearchBarStyleMinimal;
     self.workshopSearchBar.delegate = self;
     [self.workshopContainer addSubview:self.workshopSearchBar];
 
-    self.sortControl = [[UISegmentedControl alloc] initWithItems:@[@"最多推荐", @"最多下载", @"最新更新"]];
+    self.sortControl = [[UISegmentedControl alloc] initWithItems:@[@"最多推荐", @"最多下载", @"最新"]];
     self.sortControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.sortControl.selectedSegmentIndex = 0;
     [self.sortControl addTarget:self action:@selector(workshopSortChanged) forControlEvents:UIControlEventValueChanged];
     [self.workshopContainer addSubview:self.sortControl];
 
+    self.compatFilterButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.compatFilterButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.compatFilterButton.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+    self.compatFilterButton.layer.cornerRadius = 8;
+    self.compatFilterButton.contentEdgeInsets = UIEdgeInsetsMake(5, 10, 5, 10);
+    [self.compatFilterButton addTarget:self action:@selector(toggleCompatFilterTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self updateCompatFilterButtonStyle];
+    [self.workshopContainer addSubview:self.compatFilterButton];
+
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.minimumInteritemSpacing = 12;
     layout.minimumLineSpacing = 12;
-    layout.sectionInset = UIEdgeInsetsMake(10, 14, 24, 14);
+    layout.sectionInset = UIEdgeInsetsMake(8, 14, 24, 14);
 
     self.workshopCollection = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
     self.workshopCollection.translatesAutoresizingMaskIntoConstraints = NO;
@@ -342,6 +365,14 @@
     [rc addTarget:self action:@selector(reloadWorkshopFromStart) forControlEvents:UIControlEventValueChanged];
     self.workshopCollection.refreshControl = rc;
     [self.workshopContainer addSubview:self.workshopCollection];
+
+    // Third sub-tab: Mainstream Mod Web Portals table
+    self.portalsTable = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    self.portalsTable.translatesAutoresizingMaskIntoConstraints = NO;
+    self.portalsTable.dataSource = self;
+    self.portalsTable.delegate = self;
+    self.portalsTable.hidden = YES;
+    [self.workshopContainer addSubview:self.portalsTable];
 
     self.workshopStatusLabel = [UILabel new];
     self.workshopStatusLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -358,22 +389,35 @@
         [self.workshopContainer.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.workshopContainer.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
 
-        [self.nexusGameButton.topAnchor constraintEqualToAnchor:self.workshopContainer.topAnchor constant:4],
-        [self.nexusGameButton.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
-        [self.nexusGameButton.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
+        [self.siteSourceControl.topAnchor constraintEqualToAnchor:self.workshopContainer.topAnchor constant:2],
+        [self.siteSourceControl.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
+        [self.siteSourceControl.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
 
-        [self.workshopSearchBar.topAnchor constraintEqualToAnchor:self.nexusGameButton.bottomAnchor constant:2],
+        [self.siteGameButton.topAnchor constraintEqualToAnchor:self.siteSourceControl.bottomAnchor constant:6],
+        [self.siteGameButton.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
+        [self.siteGameButton.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
+
+        [self.workshopSearchBar.topAnchor constraintEqualToAnchor:self.siteGameButton.bottomAnchor constant:2],
         [self.workshopSearchBar.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:8],
         [self.workshopSearchBar.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-8],
 
         [self.sortControl.topAnchor constraintEqualToAnchor:self.workshopSearchBar.bottomAnchor constant:2],
         [self.sortControl.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
-        [self.sortControl.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
+
+        [self.compatFilterButton.centerYAnchor constraintEqualToAnchor:self.sortControl.centerYAnchor],
+        [self.compatFilterButton.leadingAnchor constraintEqualToAnchor:self.sortControl.trailingAnchor constant:8],
+        [self.compatFilterButton.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
+        [self.compatFilterButton.widthAnchor constraintEqualToConstant:104],
 
         [self.workshopCollection.topAnchor constraintEqualToAnchor:self.sortControl.bottomAnchor constant:6],
         [self.workshopCollection.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor],
         [self.workshopCollection.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor],
         [self.workshopCollection.bottomAnchor constraintEqualToAnchor:self.workshopContainer.bottomAnchor],
+
+        [self.portalsTable.topAnchor constraintEqualToAnchor:self.siteSourceControl.bottomAnchor constant:6],
+        [self.portalsTable.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor],
+        [self.portalsTable.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor],
+        [self.portalsTable.bottomAnchor constraintEqualToAnchor:self.workshopContainer.bottomAnchor],
 
         [self.workshopStatusLabel.centerYAnchor constraintEqualToAnchor:self.workshopCollection.centerYAnchor],
         [self.workshopStatusLabel.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:28],
@@ -404,13 +448,8 @@
     ]];
 }
 
-- (void)closeTapped {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
-- (void)tabChanged:(UISegmentedControl *)sender {
-    [self switchToTabIndex:sender.selectedSegmentIndex];
-}
+- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)tabChanged:(UISegmentedControl *)sender { [self switchToTabIndex:sender.selectedSegmentIndex]; }
 
 - (void)switchToTabIndex:(NSInteger)idx {
     self.tabControl.selectedSegmentIndex = idx;
@@ -440,126 +479,244 @@
 }
 
 - (void)refreshInstalledMods {
-    if (!self.selectedGame) {
-        self.installedMods = @[];
-    } else {
-        self.installedMods = [[LCMHModManager sharedManager] modsForGameKey:self.selectedGame.gameKey];
-    }
+    self.installedMods = self.selectedGame ? [[LCMHModManager sharedManager] modsForGameKey:self.selectedGame.gameKey] : @[];
     [self.installedTable reloadData];
 }
 
-#pragma mark - Workshop Loading
+#pragma mark - Multi-Site Workshop Logic
 
-- (void)updateNexusGameBanner {
+- (LCMHWorkshopSource)currentSiteSource {
+    return (LCMHWorkshopSource)self.siteSourceControl.selectedSegmentIndex;
+}
+
+- (void)siteSourceChanged {
+    BOOL isPortals = ([self currentSiteSource] == LCMHWorkshopSourceWebPortals);
+    self.portalsTable.hidden = !isPortals;
+    self.siteGameButton.hidden = isPortals;
+    self.workshopSearchBar.hidden = isPortals;
+    self.sortControl.hidden = isPortals;
+    self.compatFilterButton.hidden = isPortals;
+    self.workshopCollection.hidden = isPortals;
+    if (isPortals) {
+        self.workshopStatusLabel.hidden = YES;
+        [self.portalsTable reloadData];
+    } else {
+        [self refreshWorkshopForCurrentGameIfNeeded:YES];
+    }
+}
+
+- (void)updateCompatFilterButtonStyle {
+    if (self.hideIncompatibleMods) {
+        [self.compatFilterButton setTitle:@"🟢 隐藏不可用" forState:UIControlStateNormal];
+        self.compatFilterButton.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.22];
+        self.compatFilterButton.tintColor = UIColor.systemGreenColor;
+    } else {
+        [self.compatFilterButton setTitle:@"全部显示 ▾" forState:UIControlStateNormal];
+        self.compatFilterButton.backgroundColor = [UIColor.secondarySystemFillColor colorWithAlphaComponent:0.9];
+        self.compatFilterButton.tintColor = UIColor.labelColor;
+    }
+}
+
+- (void)toggleCompatFilterTapped {
+    self.hideIncompatibleMods = !self.hideIncompatibleMods;
+    [self updateCompatFilterButtonStyle];
+    [self applyWorkshopFilterAndReload];
+}
+
+- (void)applyWorkshopFilterAndReload {
+    if (!self.hideIncompatibleMods) {
+        self.displayedWorkshopMods = [self.allWorkshopMods copy];
+    } else {
+        NSMutableArray *filtered = [NSMutableArray array];
+        for (LCMHNexusModItem *m in self.allWorkshopMods) {
+            if (m.compatLevel != LCMHCompatIncompatible) [filtered addObject:m];
+        }
+        self.displayedWorkshopMods = filtered;
+    }
+    if (!self.workshopLoading && self.allWorkshopMods.count > 0 && self.displayedWorkshopMods.count == 0) {
+        self.workshopStatusLabel.hidden = NO;
+        self.workshopStatusLabel.text = @"当前页全部为 PC 专属不可用 Mod（已自动过滤）。\n可尝试搜索 armor / skin / weapon 或关闭「隐藏不可用」查看原因。";
+    } else if (self.displayedWorkshopMods.count > 0) {
+        self.workshopStatusLabel.hidden = YES;
+    }
+    [self.workshopCollection reloadData];
+}
+
+- (void)updateSiteGameBanner {
     if (!self.selectedGame) {
-        [self.nexusGameButton setTitle:@"点击搜索并选择 N 网游戏 ▾" forState:UIControlStateNormal];
+        [self.siteGameButton setTitle:@"点击搜索并绑定游戏 ▾" forState:UIControlStateNormal];
         return;
     }
-    NSString *dom = [[LCMHModManager sharedManager] effectiveNexusDomainForGame:self.selectedGame];
-    NSString *name = [[LCMHModManager sharedManager] effectiveNexusGameNameForGame:self.selectedGame];
-    if (dom.length > 0) {
-        [self.nexusGameButton setTitle:[NSString stringWithFormat:@"🌐 N网分区：%@ (%@)  ·  切换/全站搜", name.length ? name : dom, dom]
-                              forState:UIControlStateNormal];
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    if ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) {
+        NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
+        NSString *gbName = [mgr effectiveGameBananaNameForGame:self.selectedGame];
+        if (gbId > 0) {
+            [self.siteGameButton setTitle:[NSString stringWithFormat:@"🍌 香蕉网：%@ (ID %ld) · 切换/全站搜", gbName.length ? gbName : @"已绑定", (long)gbId]
+                                 forState:UIControlStateNormal];
+        } else {
+            [self.siteGameButton setTitle:@"🍌 未绑定香蕉网分区 · 点击全站搜索绑定（免登录直链）"
+                                 forState:UIControlStateNormal];
+        }
     } else {
-        [self.nexusGameButton setTitle:@"🌐 未绑定 N 网游戏 · 点击全站搜索绑定（支持 3000+ 款游戏）"
-                              forState:UIControlStateNormal];
+        NSString *dom = [mgr effectiveNexusDomainForGame:self.selectedGame];
+        NSString *name = [mgr effectiveNexusGameNameForGame:self.selectedGame];
+        if (dom.length > 0) {
+            [self.siteGameButton setTitle:[NSString stringWithFormat:@"🌐 N网：%@ (%@) · 切换/全站搜", name.length ? name : dom, dom]
+                                 forState:UIControlStateNormal];
+        } else {
+            [self.siteGameButton setTitle:@"🌐 未绑定 N网分区 · 点击全站搜索绑定（3000+ 款游戏）"
+                                 forState:UIControlStateNormal];
+        }
     }
 }
 
 - (void)refreshWorkshopForCurrentGameIfNeeded:(BOOL)force {
-    [self updateNexusGameBanner];
+    if ([self currentSiteSource] == LCMHWorkshopSourceWebPortals) return;
+    [self updateSiteGameBanner];
     if (!self.selectedGame) return;
-    NSString *dom = [[LCMHModManager sharedManager] effectiveNexusDomainForGame:self.selectedGame];
-    if (dom.length == 0) {
-        [self.workshopMods removeAllObjects];
-        self.loadedWorkshopDomain = nil;
-        self.workshopStatusLabel.hidden = NO;
-        self.workshopStatusLabel.text = @"当前游戏尚未绑定 NexusMods 分区。\n点击上方蓝色按钮即可搜索 N 网全部 3000+ 款游戏并绑定！";
-        [self.workshopCollection reloadData];
-        return;
+
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    LCMHWorkshopSource src = [self currentSiteSource];
+    NSString *key = nil;
+    if (src == LCMHWorkshopSourceGameBanana) {
+        NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
+        if (gbId <= 0) {
+            [self.allWorkshopMods removeAllObjects];
+            self.displayedWorkshopMods = @[];
+            self.loadedWorkshopKey = nil;
+            self.workshopStatusLabel.hidden = NO;
+            self.workshopStatusLabel.text = @"当前游戏尚未绑定香蕉网 (GameBanana) 分区。\n点击上方按钮即可全站搜索绑定（支持免登录 1 键直链下载）！";
+            [self.workshopCollection reloadData];
+            return;
+        }
+        key = [NSString stringWithFormat:@"gb_%ld", (long)gbId];
+    } else {
+        NSString *dom = [mgr effectiveNexusDomainForGame:self.selectedGame];
+        if (dom.length == 0) {
+            [self.allWorkshopMods removeAllObjects];
+            self.displayedWorkshopMods = @[];
+            self.loadedWorkshopKey = nil;
+            self.workshopStatusLabel.hidden = NO;
+            self.workshopStatusLabel.text = @"当前游戏尚未绑定 NexusMods 分区。\n点击上方按钮搜 N网全站，或切到「香蕉网 (GB)」/「更多主流站」！";
+            [self.workshopCollection reloadData];
+            return;
+        }
+        key = [NSString stringWithFormat:@"nx_%@", dom];
     }
-    if (!force && [self.loadedWorkshopDomain isEqualToString:dom] && self.workshopMods.count > 0) {
-        return;
-    }
-    self.loadedWorkshopDomain = dom;
+
+    if (!force && [self.loadedWorkshopKey isEqualToString:key] && self.allWorkshopMods.count > 0) return;
+    self.loadedWorkshopKey = key;
     [self reloadWorkshopFromStart];
 }
 
 - (void)reloadWorkshopFromStart {
-    [self.workshopMods removeAllObjects];
+    [self.allWorkshopMods removeAllObjects];
+    self.displayedWorkshopMods = @[];
     self.workshopTotalCount = 0;
+    self.gbCurrentPage = 1;
+    self.gbHasMore = NO;
     [self.workshopCollection reloadData];
-    [self fetchWorkshopPageAtOffset:0];
+    [self fetchWorkshopNextPageReset:YES];
 }
 
-- (void)fetchWorkshopPageAtOffset:(NSInteger)offset {
+- (void)fetchWorkshopNextPageReset:(BOOL)isFirstPage {
     if (self.workshopLoading || !self.selectedGame) return;
-    NSString *dom = [[LCMHModManager sharedManager] effectiveNexusDomainForGame:self.selectedGame];
-    if (dom.length == 0) {
-        [self.workshopCollection.refreshControl endRefreshing];
-        return;
-    }
-    self.workshopLoading = YES;
-    if (offset == 0) {
-        self.workshopStatusLabel.hidden = NO;
-        self.workshopStatusLabel.text = @"正在连接 NexusMods N 网工坊…";
-    }
-
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    LCMHModAdapterType ad = [mgr effectiveAdapterForGame:self.selectedGame];
     LCMHNexusSortMode sort = (LCMHNexusSortMode)self.sortControl.selectedSegmentIndex;
     NSString *kw = self.workshopSearchBar.text;
+
+    self.workshopLoading = YES;
+    if (isFirstPage) {
+        self.workshopStatusLabel.hidden = NO;
+        self.workshopStatusLabel.text = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana)
+            ? @"正在连接 GameBanana 香蕉网…" : @"正在连接 NexusMods N 网并分析可用性…";
+    }
+
     __weak typeof(self) weakSelf = self;
-    [[LCMHNexusClient sharedClient] fetchModsForDomain:dom
-                                               keyword:kw
-                                              sortMode:sort
-                                                offset:offset
-                                                 count:20
-                                            completion:^(NSArray<LCMHNexusModItem *> *mods, NSInteger totalCount, NSError *error) {
-        weakSelf.workshopLoading = NO;
-        [weakSelf.workshopCollection.refreshControl endRefreshing];
-        if (error) {
-            if (weakSelf.workshopMods.count == 0) {
-                weakSelf.workshopStatusLabel.hidden = NO;
-                weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"加载 N 网工坊失败：\n%@\n\n下拉可重试", error.localizedDescription];
+    if ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) {
+        NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
+        NSInteger page = isFirstPage ? 1 : (self.gbCurrentPage + 1);
+        [[LCMHNexusClient sharedClient] fetchGameBananaModsForGameId:gbId
+                                                             keyword:kw
+                                                            sortMode:sort
+                                                       targetAdapter:ad
+                                                                page:page
+                                                          completion:^(NSArray<LCMHNexusModItem *> *mods, BOOL hasMore, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"连接香蕉网失败：\n%@\n\n下拉重试", error.localizedDescription];
+                }
+                return;
             }
-            return;
-        }
-        weakSelf.workshopTotalCount = totalCount;
-        if (mods.count > 0) [weakSelf.workshopMods addObjectsFromArray:mods];
-        if (weakSelf.workshopMods.count == 0) {
-            weakSelf.workshopStatusLabel.hidden = NO;
-            weakSelf.workshopStatusLabel.text = @"未找到符合条件的 Mod，可尝试换个英文关键词或切换排序。";
-        } else {
-            weakSelf.workshopStatusLabel.hidden = YES;
-        }
-        [weakSelf.workshopCollection reloadData];
-    }];
+            weakSelf.gbCurrentPage = page;
+            weakSelf.gbHasMore = hasMore;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = @"未找到符合条件的香蕉网 Mod。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    } else {
+        NSString *dom = [mgr effectiveNexusDomainForGame:self.selectedGame];
+        NSInteger offset = isFirstPage ? 0 : (NSInteger)self.allWorkshopMods.count;
+        [[LCMHNexusClient sharedClient] fetchModsForDomain:dom
+                                                   keyword:kw
+                                                  sortMode:sort
+                                             targetAdapter:ad
+                                                    offset:offset
+                                                     count:20
+                                                completion:^(NSArray<LCMHNexusModItem *> *mods, NSInteger totalCount, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"连接 N 网失败：\n%@\n\n下拉重试", error.localizedDescription];
+                }
+                return;
+            }
+            weakSelf.workshopTotalCount = totalCount;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = @"未找到符合条件的 Mod，可尝试换个英文关键词。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    }
 }
 
-- (void)workshopSortChanged {
-    [self reloadWorkshopFromStart];
-}
+- (void)workshopSortChanged { [self reloadWorkshopFromStart]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; [self reloadWorkshopFromStart]; }
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { if (searchText.length == 0) [self reloadWorkshopFromStart]; }
 
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
-    [searchBar resignFirstResponder];
-    [self reloadWorkshopFromStart];
-}
-
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
-    if (searchText.length == 0) [self reloadWorkshopFromStart];
-}
-
-- (void)pickNexusGameTapped {
+- (void)pickSiteGameTapped {
     if (!self.selectedGame) return;
-    LCMHNexusGameSearchVC *vc = [[LCMHNexusGameSearchVC alloc] initWithInitialQuery:nil];
+    LCMHWorkshopSource src = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana) ? LCMHWorkshopSourceGameBanana : LCMHWorkshopSourceNexus;
+    LCMHNexusGameSearchVC *vc = [[LCMHNexusGameSearchVC alloc] initWithSource:src initialQuery:nil];
     __weak typeof(self) weakSelf = self;
     vc.onGameSelected = ^(LCMHNexusGameItem *gameItem) {
         LCMHGameOverrideConfig *ov = [[LCMHModManager sharedManager] overrideConfigForGameKey:weakSelf.selectedGame.gameKey];
-        ov.nexusDomain = gameItem.domainName;
-        ov.nexusGameName = gameItem.name;
-        ov.nexusGameId = gameItem.gameId;
+        if (gameItem.source == LCMHWorkshopSourceGameBanana) {
+            ov.gameBananaGameId = gameItem.gameId;
+            ov.gameBananaGameName = gameItem.name;
+        } else {
+            ov.nexusDomain = gameItem.domainName;
+            ov.nexusGameName = gameItem.name;
+            ov.nexusGameId = gameItem.gameId;
+        }
         [[LCMHModManager sharedManager] setOverrideConfig:ov forGameKey:weakSelf.selectedGame.gameKey];
-        weakSelf.loadedWorkshopDomain = nil;
-        [weakSelf updateNexusGameBanner];
+        weakSelf.loadedWorkshopKey = nil;
         [weakSelf refreshWorkshopForCurrentGameIfNeeded:YES];
         [weakSelf.settingsTable reloadData];
     };
@@ -567,13 +724,98 @@
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-#pragma mark - Local File / Folder Import
+#pragma mark - Web Portal Opener (3DM / Thunderstore / CurseForge / GitHub / Custom URL)
+
+- (NSArray<NSDictionary *> *)webPortalEntries {
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    NSString *nxDom = self.selectedGame ? [mgr effectiveNexusDomainForGame:self.selectedGame] : nil;
+    NSInteger gbId = self.selectedGame ? [mgr effectiveGameBananaIdForGame:self.selectedGame] : 0;
+    NSString *gName = self.selectedGame ? self.selectedGame.displayName : @"Mod";
+    NSString *encName = [gName stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
+
+    return @[
+        @{
+            @"title": @"🔥 3DM Mod 站（中文大型综合 Mod 站）",
+            @"sub": @"点击任意 Mod 下载，自动拦截 ZIP/RAR/7Z 解压安装",
+            @"url": @"https://mod.3dmgame.com/"
+        },
+        @{
+            @"title": @"🍌 GameBanana 香蕉网网页版",
+            @"sub": gbId > 0 ? @"直达当前游戏分区（含 MHGU/崛起 Switch Mod）" : @"Switch / 独立游戏 Mod 大本营",
+            @"url": gbId > 0 ? [NSString stringWithFormat:@"https://gamebanana.com/games/%ld", (long)gbId] : @"https://gamebanana.com/"
+        },
+        @{
+            @"title": @"🌐 NexusMods (N网) 完整网页版",
+            @"sub": nxDom.length ? [NSString stringWithFormat:@"直达 %@ 专区", nxDom] : @"浏览全球最大 PC/移植 Mod 站",
+            @"url": nxDom.length ? [NSString stringWithFormat:@"https://www.nexusmods.com/%@", nxDom] : @"https://www.nexusmods.com/"
+        },
+        @{
+            @"title": @"⚡ Thunderstore（独立 / Unity 游戏 Mod 站）",
+            @"sub": @"适合肉鸽 / 独立游戏 Mod，支持直链拦截",
+            @"url": @"https://thunderstore.io/"
+        },
+        @{
+            @"title": @"🛠️ CurseForge Mod 站",
+            @"sub": @"支持多款热门 PC/独立游戏资源包",
+            @"url": @"https://www.curseforge.com/"
+        },
+        @{
+            @"title": @"🐙 GitHub Releases（开源 Mod / 金手指 / 存档）",
+            @"sub": [NSString stringWithFormat:@"一键搜索「%@」相关开源 Mod/补丁", gName],
+            @"url": [NSString stringWithFormat:@"https://github.com/search?q=%@+mod&type=repositories", encName]
+        },
+        @{
+            @"title": @"🔗 输入自定义网址下载 Mod…",
+            @"sub": @"打开任意网盘直链或论坛 Mod 页，自动拦截 ZIP/RAR/7Z/PAK",
+            @"url": @"CUSTOM"
+        }
+    ];
+}
+
+- (void)openPortalURL:(NSURL *)url title:(NSString *)title {
+    if (!self.selectedGame) return;
+    LCMHNexusWebDownloadVC *web = [[LCMHNexusWebDownloadVC alloc] initWithInitialURL:url modTitle:title expectedFileName:nil];
+    __weak typeof(self) weakSelf = self;
+    web.onDownloadCompleted = ^(NSURL *localFileURL, NSString *suggestedFileName) {
+        [weakSelf showBusyAlertTitle:@"已接管下载，正在解压安装…" message:suggestedFileName];
+        [[LCMHModManager sharedManager] importModFromURL:localFileURL
+                                                intoGame:weakSelf.selectedGame
+                                             displayName:suggestedFileName.stringByDeletingPathExtension
+                                                  author:title
+                                                 version:nil
+                                             nexusDomain:nil
+                                              nexusModId:0
+                                                progress:^(NSString *statusText) {
+            weakSelf.busyAlert.message = statusText;
+        } completion:^(LCMHModRecord *record, NSError *error) {
+            [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
+            [weakSelf dismissBusyAlertWithCompletion:^{
+                if (!record || error) {
+                    [weakSelf showAlertTitle:@"安装未完成" message:error.localizedDescription ?: @"无法识别所下载文件内容。"];
+                    return;
+                }
+                NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
+                if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
+                [weakSelf showAlertTitle:@"安装成功" message:msg];
+                [weakSelf switchToTabIndex:0];
+            }];
+        }];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:web];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+#pragma mark - Local Import & Event Quest Unlocker
+
+- (void)openEventQuestUnlocker {
+    if (!self.selectedGame) return;
+    LCMHEventQuestVC *vc = [[LCMHEventQuestVC alloc] initWithGame:self.selectedGame];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+}
 
 - (void)openDocumentPickerForFolders:(BOOL)foldersOnly {
-    if (!self.selectedGame) {
-        [self showAlertTitle:@"提示" message:@"未检测到已安装的 LiveContainer 游戏。"];
-        return;
-    }
+    if (!self.selectedGame) { [self showAlertTitle:@"提示" message:@"未检测到已安装的 LiveContainer 游戏。"]; return; }
     NSArray<UTType *> *types = foldersOnly ? @[UTTypeFolder] : @[UTTypeZIP, UTTypeData, UTTypePlainText, UTTypeItem];
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types];
     picker.delegate = self;
@@ -584,7 +826,7 @@
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
     if (!url || !self.selectedGame) return;
-    [self showBusyAlertTitle:@"正在导入 Mod…" message:url.lastPathComponent];
+    [self showBusyAlertTitle:@"正在解压并导入 Mod…" message:url.lastPathComponent];
 
     __weak typeof(self) weakSelf = self;
     [[LCMHModManager sharedManager] importModFromURL:url
@@ -603,10 +845,7 @@
                 return;
             }
             NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
-            if (record.warnings.count > 0) {
-                [msg appendString:@"\n\n注意事项：\n"];
-                [msg appendString:[record.warnings componentsJoinedByString:@"\n"]];
-            }
+            if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
             [weakSelf showAlertTitle:@"导入并启用成功" message:msg];
             [weakSelf switchToTabIndex:0];
         }];
@@ -617,70 +856,81 @@
     if (!self.selectedGame) return;
     NSURL *target = [[LCMHModManager sharedManager] effectiveModTargetURLForGame:self.selectedGame];
     if (!target) {
-        [self showAlertTitle:@"未找到容器" message:@"请先在 LiveContainer 中启动一次该游戏以生成数据容器。"];
+        [self showAlertTitle:@"未找到容器" message:@"请先启动一次该游戏以生成数据容器。"];
         return;
     }
     __weak typeof(self) weakSelf = self;
     [LCMHHostBridge openFolderInFilesApp:target isShared:self.selectedGame.isShared completion:^(BOOL opened, NSString *message) {
-        if (!opened && message.length > 0) {
-            [weakSelf showAlertTitle:@"无法跳转「文件」" message:message];
-        }
+        if (!opened && message.length > 0) [weakSelf showAlertTitle:@"无法跳转「文件」" message:message];
     }];
 }
 
-#pragma mark - UITableViewDataSource & Delegate (Installed Mods & Settings)
+#pragma mark - UITableViewDataSource & Delegate
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    if (tableView == self.installedTable) {
-        return 2; // Section 0: Game status card, Section 1: Installed mods
-    }
-    return 4; // Settings: 0 Current Game, 1 MHRise, 2 NexusMods, 3 Diagnostics
+    if (tableView == self.portalsTable) return 1;
+    if (tableView == self.installedTable) return 2;
+    return 4;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (tableView == self.portalsTable) return @"主流 Mod 站内置直达（点击下载自动拦截并内置解压 ZIP/RAR/7Z）";
     if (tableView == self.installedTable) {
-        if (section == 0) return @"当前游戏与 Mod 引擎";
+        if (section == 0) return @"当前游戏引擎与专属工具";
         return [NSString stringWithFormat:@"已安装 Mod (%lu)", (unsigned long)self.installedMods.count];
     }
-    if (section == 0) return @"当前游戏适配设置";
+    if (section == 0) return @"当前游戏适配与站点绑定";
     if (section == 1) return @"怪物猎人崛起 (MHRise) PC->Switch 转换";
-    if (section == 2) return @"NexusMods (N网) 下载设置";
+    if (section == 2) return @"NexusMods (N网) 账号与内置解压";
     return @"模块与诊断";
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (tableView == self.portalsTable) return (NSInteger)[self webPortalEntries].count;
     if (tableView == self.installedTable) {
         if (section == 0) {
             if (!self.selectedGame) return 1;
             LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame];
-            return (ad == LCMHModAdapterMHRise) ? 2 : 1;
+            if (ad == LCMHModAdapterMHRise) return 3; // Status + Event Quest Unlocker + Rebuild PAK
+            if (ad == LCMHModAdapterMHGU) return 2;   // Status + Event Quest Unlocker
+            return 1;
         }
         return MAX(1, (NSInteger)self.installedMods.count);
     }
-    if (section == 0) return 3;
+    if (section == 0) return 4;
     if (section == 1) return 2;
-    if (section == 2) return 1;
+    if (section == 2) return 2;
     return 4;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (tableView == self.installedTable) {
-        return [self installedTableCellForRowAtIndexPath:indexPath];
-    }
-    return [self settingsTableCellForRowAtIndexPath:indexPath];
 }
 
 - (NSString *)adapterDisplayName:(LCMHModAdapterType)ad {
     switch (ad) {
-        case LCMHModAdapterMHRise: return @"MHRise (PC .tex.28 自动转 Switch + 合并 PAK)";
+        case LCMHModAdapterMHRise: return @"MHRise (PC .tex.28 转 Switch + 合并 PAK)";
         case LCMHModAdapterMHGU: return @"MHGU (data/mods 下划线开关 + Forge .nro)";
         case LCMHModAdapterSwitchOverlay: return @"nxnative Switch (Documents/mods 覆盖)";
-        default: return @"通用目录 (Documents/mods 增删同步)";
+        default: return @"通用目录 (Documents/mods 无损增删)";
     }
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (tableView == self.portalsTable) {
+        NSDictionary *item = [self webPortalEntries][(NSUInteger)indexPath.row];
+        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+        c.textLabel.text = item[@"title"];
+        c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+        c.detailTextLabel.numberOfLines = 2;
+        c.detailTextLabel.text = item[@"sub"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return c;
+    }
+    if (tableView == self.installedTable) return [self installedTableCellForRowAtIndexPath:indexPath];
+    return [self settingsTableCellForRowAtIndexPath:indexPath];
 }
 
 - (UITableViewCell *)installedTableCellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) {
+        LCMHModAdapterType ad = self.selectedGame ? [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame] : LCMHModAdapterGenericFolder;
         if (indexPath.row == 0) {
             UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
             if (!self.selectedGame) {
@@ -688,26 +938,34 @@
                 c.selectionStyle = UITableViewCellSelectionStyleNone;
                 return c;
             }
-            LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame];
             c.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
             c.textLabel.text = [self adapterDisplayName:ad];
             NSString *subdir = [[LCMHModManager sharedManager] effectiveModSubdirForGame:self.selectedGame];
             c.detailTextLabel.numberOfLines = 2;
             c.detailTextLabel.textColor = self.selectedGame.hasDataContainer ? UIColor.secondaryLabelColor : UIColor.systemOrangeColor;
             c.detailTextLabel.text = self.selectedGame.hasDataContainer
-                ? [NSString stringWithFormat:@"目标目录：Documents/%@ · 点击在「文件」中查看", subdir]
-                : @"⚠️ 尚未生成数据容器，请先启动一次游戏后再启用 Mod";
+                ? [NSString stringWithFormat:@"目标目录：Documents/%@ · 点击在「文件」查看", subdir]
+                : @"⚠️ 尚未生成数据容器，请先启动一次游戏";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return c;
-        } else {
-            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-            c.textLabel.text = @"立即重新打包 MHRise 合并补丁 (.pak)";
-            c.textLabel.textColor = UIColor.systemTealColor;
-            c.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-            c.imageView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
-            c.imageView.tintColor = UIColor.systemTealColor;
+        }
+        if (indexPath.row == 1 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            c.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightBold];
+            c.textLabel.textColor = UIColor.systemIndigoColor;
+            c.textLabel.text = (ad == LCMHModAdapterMHGU) ? @"🎁 离线解锁 MHGU 全部活动任务 (160+40)" : @"🎁 离线解锁崛起 16.0.2 全部活动任务";
+            c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            c.detailTextLabel.text = @"绕过联网校验，无损注入存档（保留你的猎人进度 + 自动备份）";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return c;
         }
+        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        c.textLabel.text = @"立即重新打包 MHRise 合并补丁 (.pak)";
+        c.textLabel.textColor = UIColor.systemTealColor;
+        c.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        c.imageView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
+        c.imageView.tintColor = UIColor.systemTealColor;
+        return c;
     }
 
     if (self.installedMods.count == 0) {
@@ -716,25 +974,21 @@
         c.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         c.detailTextLabel.numberOfLines = 2;
         c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-        c.detailTextLabel.text = @"点击此处前往「N网工坊」一键逛 Mod，或点右上角「+」导入本地 .zip / 文件夹 / .pak。";
+        c.detailTextLabel.text = @"点击前往「Mod 工坊」(N网 / 香蕉网 / 3DM)，或点右上角「+」导入本地 ZIP / RAR / 7Z。";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return c;
     }
 
-    static NSString *rid = @"LCMHInstalledModCell";
+    static NSString *rid = @"LCMHInstalledModCellV2";
     UITableViewCell *cell = [self.installedTable dequeueReusableCellWithIdentifier:rid];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
-    }
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
     LCMHModRecord *mod = self.installedMods[(NSUInteger)indexPath.row];
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     cell.textLabel.numberOfLines = 2;
     cell.textLabel.text = mod.warnings.count > 0 ? [NSString stringWithFormat:@"⚠️ %@", mod.name] : mod.name;
-
     cell.detailTextLabel.numberOfLines = 3;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    NSString *sz = LCMHFormatBytes(mod.sizeBytes);
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", sz, mod.summary.length ? mod.summary : @"已就绪"];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", LCMHFormatBytes(mod.sizeBytes), mod.summary.length ? mod.summary : @"已就绪"];
 
     UISwitch *sw = [UISwitch new];
     sw.on = mod.enabled;
@@ -751,13 +1005,12 @@
     LCMHModRecord *mod = self.installedMods[(NSUInteger)row];
     BOOL newState = sender.on;
     sender.enabled = NO;
-
     __weak typeof(self) weakSelf = self;
     [[LCMHModManager sharedManager] setMod:mod enabled:newState forGame:self.selectedGame completion:^(BOOL success, NSString *message) {
         sender.enabled = YES;
         if (!success) {
             sender.on = !newState;
-            [weakSelf showAlertTitle:@"切换失败" message:message ?: @"请检查游戏数据容器状态。"];
+            [weakSelf showAlertTitle:@"切换失败" message:message ?: @"请检查游戏数据容器。"];
         }
     }];
 }
@@ -768,10 +1021,15 @@
 
     if (indexPath.section == 0) {
         if (indexPath.row == 0) {
-            c.textLabel.text = @"绑定 N 网游戏分区";
+            c.textLabel.text = @"绑定 N 网 (NexusMods) 分区";
             c.detailTextLabel.text = self.selectedGame ? ([mgr effectiveNexusDomainForGame:self.selectedGame] ?: @"未绑定") : @"-";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (indexPath.row == 1) {
+            c.textLabel.text = @"绑定香蕉网 (GameBanana) 分区";
+            NSInteger gid = self.selectedGame ? [mgr effectiveGameBananaIdForGame:self.selectedGame] : 0;
+            c.detailTextLabel.text = gid > 0 ? [NSString stringWithFormat:@"ID %ld", (long)gid] : @"未绑定";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 2) {
             c.textLabel.text = @"Mod 适配引擎";
             LCMHModAdapterType ad = self.selectedGame ? [mgr effectiveAdapterForGame:self.selectedGame] : LCMHModAdapterGenericFolder;
             c.detailTextLabel.text = (ad == LCMHModAdapterMHRise) ? @"MHRise" :
@@ -789,9 +1047,7 @@
     if (indexPath.section == 1) {
         if (indexPath.row == 0) {
             c.textLabel.text = @"MHRise PAK Patch 槽位";
-            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2)
-                ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex]
-                : @"自动检测（默认 002）";
+            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2) ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex] : @"自动检测（默认 002）";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"PAK 启用 DEFLATE 压缩（省空间）";
@@ -805,9 +1061,15 @@
     }
 
     if (indexPath.section == 2) {
-        c.textLabel.text = @"NexusMods 个人 API Key（选填）";
-        c.detailTextLabel.text = mgr.nexusApiKey.length >= 16 ? @"已配置 (Premium直链)" : @"留空（免费账号内置网页下载）";
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        if (indexPath.row == 0) {
+            c.textLabel.text = @"NexusMods 个人 API Key（选填）";
+            c.detailTextLabel.text = mgr.nexusApiKey.length >= 16 ? @"已配置 (直链)" : @"留空（内置网页接管）";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            c.textLabel.text = @"内置万能解压引擎状态";
+            c.detailTextLabel.text = [LCMHZipArchive supportsUniversalFormats] ? @"✅ ZIP / RAR4&5 / 7Z / TAR" : @"仅 ZIP";
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+        }
         return c;
     }
 
@@ -816,13 +1078,13 @@
         c.detailTextLabel.text = [NSString stringWithFormat:@"v%@ (%@)", LCMHVersionString, LCMHBuildCommit()];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.row == 1) {
-        c.textLabel.text = @"重置「Mod工坊」悬浮按钮位置";
+        c.textLabel.text = @"重置「Mod」悬浮按钮位置";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.row == 2) {
         c.textLabel.text = @"查看 / 复制运行诊断日志";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        c.textLabel.text = @"清空 N 网缩略图缓存";
+        c.textLabel.text = @"清空缩略图缓存";
         c.textLabel.textColor = UIColor.systemRedColor;
     }
     return c;
@@ -835,47 +1097,63 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (tableView == self.portalsTable) {
+        NSDictionary *item = [self webPortalEntries][(NSUInteger)indexPath.row];
+        NSString *uStr = item[@"url"];
+        if ([uStr isEqualToString:@"CUSTOM"]) {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"打开自定义 Mod 网址" message:@"输入完整 URL（https://...）" preferredStyle:UIAlertControllerStyleAlert];
+            [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"https://"; tf.keyboardType = UIKeyboardTypeURL; }];
+            __weak typeof(self) weakSelf = self;
+            [ac addAction:[UIAlertAction actionWithTitle:@"打开" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                NSString *raw = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                if (raw.length > 0 && ![raw containsString:@"://"]) raw = [@"https://" stringByAppendingString:raw];
+                NSURL *u = [NSURL URLWithString:raw];
+                if (u) [weakSelf openPortalURL:u title:@"自定义网址"];
+            }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [self presentViewController:ac animated:YES completion:nil];
+        } else {
+            NSURL *u = [NSURL URLWithString:uStr];
+            if (u) [self openPortalURL:u title:item[@"title"]];
+        }
+        return;
+    }
+
     if (tableView == self.installedTable) {
+        LCMHModAdapterType ad = self.selectedGame ? [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame] : LCMHModAdapterGenericFolder;
         if (indexPath.section == 0) {
             if (indexPath.row == 0) {
                 [self openCurrentGameModsFolder];
+            } else if (indexPath.row == 1 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
+                [self openEventQuestUnlocker];
             } else if (self.selectedGame) {
                 [self showBusyAlertTitle:@"正在重新打包…" message:@"正在合并所有已启用的 MHRise Mod 为 KPKA .pak"];
                 __weak typeof(self) weakSelf = self;
                 [[LCMHModManager sharedManager] rebuildMHRiseDeploymentForGame:self.selectedGame completion:^(BOOL ok, NSString *msg) {
-                    [weakSelf dismissBusyAlertWithCompletion:^{
-                        [weakSelf showAlertTitle:ok ? @"打包完成" : @"打包失败" message:msg ?: @""];
-                    }];
+                    [weakSelf dismissBusyAlertWithCompletion:^{ [weakSelf showAlertTitle:ok ? @"打包完成" : @"打包失败" message:msg ?: @""]; }];
                 }];
             }
             return;
         }
-        if (self.installedMods.count == 0) {
-            [self switchToTabIndex:1];
-            return;
-        }
-        LCMHModRecord *mod = self.installedMods[(NSUInteger)indexPath.row];
-        [self showModActionSheetForMod:mod];
+        if (self.installedMods.count == 0) { [self switchToTabIndex:1]; return; }
+        [self showModActionSheetForMod:self.installedMods[(NSUInteger)indexPath.row]];
         return;
     }
 
-    // Settings selections
     if (indexPath.section == 0) {
-        if (indexPath.row == 0) [self pickNexusGameTapped];
-        else if (indexPath.row == 1) [self pickAdapterOverride];
-        else if (indexPath.row == 2) [self editCustomSubdir];
+        if (indexPath.row == 0) { self.siteSourceControl.selectedSegmentIndex = LCMHWorkshopSourceNexus; [self pickSiteGameTapped]; }
+        else if (indexPath.row == 1) { self.siteSourceControl.selectedSegmentIndex = LCMHWorkshopSourceGameBanana; [self pickSiteGameTapped]; }
+        else if (indexPath.row == 2) [self pickAdapterOverride];
+        else if (indexPath.row == 3) [self editCustomSubdir];
     } else if (indexPath.section == 1 && indexPath.row == 0) {
         [self pickMHRisePatchSlot];
-    } else if (indexPath.section == 2) {
+    } else if (indexPath.section == 2 && indexPath.row == 0) {
         [self editNexusApiKey];
     } else if (indexPath.section == 3) {
         if (indexPath.row == 0) {
             __weak typeof(self) weakSelf = self;
             [LCMHHostBridge checkForLatestReleaseWithCompletion:^(NSString *latestTag, NSString *htmlURL, NSError *error) {
-                if (error || latestTag.length == 0) {
-                    [weakSelf showAlertTitle:@"检查更新失败" message:error.localizedDescription ?: @"无法访问 GitHub"];
-                    return;
-                }
+                if (error || latestTag.length == 0) { [weakSelf showAlertTitle:@"检查更新失败" message:error.localizedDescription ?: @"无法访问 GitHub"]; return; }
                 NSString *cur = [@"v" stringByAppendingString:LCMHVersionString];
                 if ([latestTag isEqualToString:cur]) {
                     [weakSelf showAlertTitle:@"已是最新版本" message:[NSString stringWithFormat:@"当前版本 %@ 为最新。", cur]];
@@ -892,18 +1170,12 @@
             }];
         } else if (indexPath.row == 1) {
             if (self.onRequestResetFloatingButton) self.onRequestResetFloatingButton();
-            [self showAlertTitle:@"已重置" message:@"「Mod工坊」悬浮按钮已恢复到右侧默认位置。"];
+            [self showAlertTitle:@"已重置" message:@"「Mod」悬浮按钮已恢复到右侧默认位置。"];
         } else if (indexPath.row == 2) {
             NSString *logs = LCMHReadRecentLogs(16 * 1024);
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"LCModHub 运行日志"
-                                                                        message:logs
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"复制全部" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                UIPasteboard.generalPasteboard.string = logs;
-            }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"清空日志" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-                LCMHClearLogs();
-            }]];
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"LCModHub 运行日志" message:logs preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"复制全部" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { UIPasteboard.generalPasteboard.string = logs; }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"清空日志" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { LCMHClearLogs(); }]];
             [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
         } else if (indexPath.row == 3) {
@@ -917,9 +1189,7 @@
 - (void)showModActionSheetForMod:(LCMHModRecord *)mod {
     if (!self.selectedGame) return;
     NSMutableString *detail = [NSMutableString stringWithFormat:@"摘要：%@\n大小：%@", mod.summary, LCMHFormatBytes(mod.sizeBytes)];
-    if (mod.warnings.count > 0) {
-        [detail appendFormat:@"\n\n警告：\n%@", [mod.warnings componentsJoinedByString:@"\n"]];
-    }
+    if (mod.warnings.count > 0) [detail appendFormat:@"\n\n警告：\n%@", [mod.warnings componentsJoinedByString:@"\n"]];
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:mod.name message:detail preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [ac addAction:[UIAlertAction actionWithTitle:@"上移（降低覆盖优先级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -941,9 +1211,7 @@
 
 - (void)pickAdapterOverride {
     if (!self.selectedGame) return;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"选择 Mod 适配引擎"
-                                                                message:@"通常保持「自动识别」即可。"
-                                                         preferredStyle:UIAlertControllerStyleActionSheet];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"选择 Mod 适配引擎" message:@"通常保持「自动识别」即可。" preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^apply)(NSInteger) = ^(NSInteger val) {
         LCMHGameOverrideConfig *ov = [[LCMHModManager sharedManager] overrideConfigForGameKey:weakSelf.selectedGame.gameKey];
@@ -963,13 +1231,8 @@
 
 - (void)editCustomSubdir {
     if (!self.selectedGame) return;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自定义游戏内 Mod 子目录"
-                                                                message:@"相对于游戏容器 Documents/，例如 mods、Mods、data/mods（留空恢复默认）"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"mods";
-        tf.text = [[LCMHModManager sharedManager] effectiveModSubdirForGame:self.selectedGame];
-    }];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自定义游戏内 Mod 子目录" message:@"相对于 Documents/，如 mods、Mods、data/mods（留空恢复默认）" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"mods"; tf.text = [[LCMHModManager sharedManager] effectiveModSubdirForGame:self.selectedGame]; }];
     __weak typeof(self) weakSelf = self;
     [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSString *val = [ac.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -983,7 +1246,7 @@
 
 - (void)pickMHRisePatchSlot {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"设置 MHRise Patch 槽位编号"
-                                                                message:@"RE Engine 要求 patch_00X.pak 紧接在游戏官方最新补丁号之后（不能跳号）。若进游戏 Mod 未生效，可依次切换 002 / 003 / 004 后点击「重新打包」。"
+                                                                message:@"RE Engine 要求补丁号紧接官方补丁后不能跳号。若进游戏未生效，可切换 002 / 003 / 004 后点击「重新打包」。"
                                                          preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^setSlot)(NSInteger) = ^(NSInteger idx) {
@@ -1014,7 +1277,7 @@
 
 - (void)editNexusApiKey {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"NexusMods 个人 API Key（选填）"
-                                                                message:@"如果您是 N 网 Premium 会员，粘贴个人 API Key 可实现一键直链高速下载。\n免费账号留空即可，下载时会自动打开内置 N 网浏览器由您点击 Slow Download 接管安装。"
+                                                                message:@"Premium 会员填写可一键直链下载；免费账号留空走内置浏览器接管下载。"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"留空使用免费账号内置网页下载";
@@ -1035,20 +1298,19 @@
 #pragma mark - UICollectionView (Workshop Cards)
 
 - (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
-    return (NSInteger)self.workshopMods.count;
+    return (NSInteger)self.displayedWorkshopMods.count;
 }
 
 - (__kindof UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
     LCMHWorkshopCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"LCMHWorkshopCard" forIndexPath:indexPath];
-    LCMHNexusModItem *mod = self.workshopMods[(NSUInteger)indexPath.item];
-    BOOL isMHRise = (self.selectedGame && [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame] == LCMHModAdapterMHRise);
-    [cell configureWithMod:mod showSwitchHint:isMHRise];
+    LCMHNexusModItem *mod = self.displayedWorkshopMods[(NSUInteger)indexPath.item];
+    [cell configureWithMod:mod];
 
-    // Auto load next page when nearing bottom
-    if (indexPath.item >= (NSInteger)self.workshopMods.count - 4 &&
-        (NSInteger)self.workshopMods.count < self.workshopTotalCount &&
-        !self.workshopLoading) {
-        [self fetchWorkshopPageAtOffset:(NSInteger)self.workshopMods.count];
+    if (indexPath.item >= (NSInteger)self.displayedWorkshopMods.count - 4 && !self.workshopLoading) {
+        BOOL canLoadMore = ([self currentSiteSource] == LCMHWorkshopSourceGameBanana)
+            ? self.gbHasMore
+            : ((NSInteger)self.allWorkshopMods.count < self.workshopTotalCount);
+        if (canLoadMore) [self fetchWorkshopNextPageReset:NO];
     }
     return cell;
 }
@@ -1058,15 +1320,13 @@
   sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
     CGFloat totalW = collectionView.bounds.size.width;
     NSInteger cols = (totalW >= 620.0) ? 3 : 2;
-    CGFloat spacing = 12.0;
-    CGFloat insets = 28.0;
-    CGFloat itemW = floor((totalW - insets - spacing * (cols - 1)) / cols);
-    return CGSizeMake(MAX(120.0, itemW), 174.0);
+    CGFloat itemW = floor((totalW - 28.0 - 12.0 * (cols - 1)) / cols);
+    return CGSizeMake(MAX(120.0, itemW), 172.0);
 }
 
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
-    if (!self.selectedGame || indexPath.item >= (NSInteger)self.workshopMods.count) return;
-    LCMHNexusModItem *mod = self.workshopMods[(NSUInteger)indexPath.item];
+    if (!self.selectedGame || indexPath.item >= (NSInteger)self.displayedWorkshopMods.count) return;
+    LCMHNexusModItem *mod = self.displayedWorkshopMods[(NSUInteger)indexPath.item];
     LCMHNexusModDetailVC *detail = [[LCMHNexusModDetailVC alloc] initWithModItem:mod targetGame:self.selectedGame];
     __weak typeof(self) weakSelf = self;
     detail.onModInstalled = ^(NSString *modName) {
@@ -1086,10 +1346,7 @@
 }
 
 - (void)dismissBusyAlertWithCompletion:(void (^)(void))completion {
-    if (!self.busyAlert) {
-        if (completion) completion();
-        return;
-    }
+    if (!self.busyAlert) { if (completion) completion(); return; }
     UIAlertController *ac = self.busyAlert;
     self.busyAlert = nil;
     [ac dismissViewControllerAnimated:YES completion:completion];

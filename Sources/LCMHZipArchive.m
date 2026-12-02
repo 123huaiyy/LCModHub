@@ -2,11 +2,17 @@
 #import "LCMHCommon.h"
 #import <zlib.h>
 #include <stdio.h>
+#include <sys/stat.h>
+
+#ifdef LCMH_USE_LIBARCHIVE
+#include <archive.h>
+#include <archive_entry.h>
+#endif
 
 NSErrorDomain const LCMHZipErrorDomain = @"com.lcmodhub.zip";
 
 static NSError *LCMHZipMakeError(LCMHZipErrorCode code, NSString *msg) {
-    return [NSError errorWithDomain:LCMHZipErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: msg ?: @"ZIP 解压错误"}];
+    return [NSError errorWithDomain:LCMHZipErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: msg ?: @"解压错误"}];
 }
 
 static inline uint16_t LCMHReadU16(const uint8_t *p) {
@@ -30,13 +36,11 @@ static inline void LCMHAppendU32(NSMutableData *d, uint32_t v) {
     [d appendBytes:b length:4];
 }
 
-static NSString * _Nullable LCMHDecodeZipFilename(const uint8_t *bytes, size_t len, uint16_t gpFlag) {
+static NSString * _Nullable LCMHDecodeArchiveFilename(const uint8_t *bytes, size_t len, BOOL allowFallback) {
     if (len == 0) return nil;
-    // Try UTF-8 first
     NSString *s = [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding];
     if (s) return s;
-    // If not UTF-8 flagged, try GB18030 (common for Chinese PC mod zips), then Shift-JIS, then Latin1
-    if ((gpFlag & 0x0800) == 0) {
+    if (allowFallback) {
         NSStringEncoding gb = CFStringConvertEncodingToNSStringEncoding(kCFStringEncodingGB_18030_2000);
         s = [[NSString alloc] initWithBytes:bytes length:len encoding:gb];
         if (s) return s;
@@ -144,15 +148,236 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
 
 + (instancetype)defaultModArchiveLimits {
     LCMHZipLimits *limits = [LCMHZipLimits new];
-    limits.maxEntries = 20000;
-    limits.maxSingleFileBytes = 1024ULL * 1024ULL * 1024ULL; // 1 GB single file
-    limits.maxTotalUncompressedBytes = 3ULL * 1024ULL * 1024ULL * 1024ULL; // 3 GB total mod pack
+    limits.maxEntries = 25000;
+    limits.maxSingleFileBytes = 1024ULL * 1024ULL * 1024ULL;       // 1 GB single file
+    limits.maxTotalUncompressedBytes = 3ULL * 1024ULL * 1024ULL * 1024ULL; // 3 GB total
     return limits;
 }
 
 @end
 
 @implementation LCMHZipArchive
+
++ (BOOL)supportsUniversalFormats {
+#ifdef LCMH_USE_LIBARCHIVE
+    return YES;
+#else
+    return NO;
+#endif
+}
+
+#ifdef LCMH_USE_LIBARCHIVE
++ (BOOL)extractWithLibarchiveAtURL:(NSURL *)archiveURL
+                    toDirectoryURL:(NSURL *)destDir
+                            limits:(LCMHZipLimits *)limits
+                          progress:(nullable void (^)(NSUInteger, NSUInteger))progress
+                             error:(NSError **)error {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *dirErr = nil;
+    if (![fm createDirectoryAtURL:destDir withIntermediateDirectories:YES attributes:nil error:&dirErr]) {
+        if (error) *error = dirErr ?: LCMHZipMakeError(LCMHZipErrorIOFailed, @"无法创建解压目标目录");
+        return NO;
+    }
+    NSString *canonicalRoot = destDir.URLByStandardizingPath.path;
+    NSString *canonicalPrefix = [canonicalRoot hasSuffix:@"/"] ? canonicalRoot : [canonicalRoot stringByAppendingString:@"/"];
+
+    struct archive *a = archive_read_new();
+    if (!a) {
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, @"初始化内置解压引擎失败");
+        return NO;
+    }
+
+    archive_read_support_filter_all(a);
+    archive_read_support_format_zip(a);
+    archive_read_support_format_rar(a);
+    archive_read_support_format_rar5(a);
+    archive_read_support_format_7zip(a);
+    archive_read_support_format_tar(a);
+
+    int r = archive_read_open_filename(a, archiveURL.path.fileSystemRepresentation, 65536);
+    if (r != ARCHIVE_OK) {
+        const char *emsg = archive_error_string(a);
+        NSString *desc = emsg ? [NSString stringWithUTF8String:emsg] : @"无法打开压缩包";
+        archive_read_free(a);
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorInvalidFormat, [NSString stringWithFormat:@"解压打开失败：%@", desc]);
+        return NO;
+    }
+
+    struct archive_entry *entry = NULL;
+    NSUInteger entryCount = 0;
+    uint64_t runningBytes = 0;
+
+    while ((r = archive_read_next_header(a, &entry)) == ARCHIVE_OK || r == ARCHIVE_WARN) {
+        entryCount++;
+        if (entryCount > limits.maxEntries) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorTooManyEntries, @"压缩包文件数超过安全上限");
+            return NO;
+        }
+
+        if (archive_entry_is_encrypted(entry)) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorEncryptedArchive, @"该压缩包设有解压密码，暂不支持加密归档，请先解压后再导入文件夹。");
+            return NO;
+        }
+
+        mode_t ftype = archive_entry_filetype(entry);
+        // Skip directories and block symlinks/special nodes safely
+        if (ftype == AE_IFDIR) {
+            archive_read_data_skip(a);
+            continue;
+        }
+        if (ftype == AE_IFLNK) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"压缩包包含非法符号链接，已拦截");
+            return NO;
+        }
+        if (ftype != 0 && ftype != AE_IFREG) {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        const char *rawPath = archive_entry_pathname_utf8(entry);
+        if (!rawPath) rawPath = archive_entry_pathname(entry);
+        if (!rawPath || rawPath[0] == '\0') {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        NSString *decodedName = LCMHDecodeArchiveFilename((const uint8_t *)rawPath, strlen(rawPath), YES);
+        if (!decodedName) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"压缩包包含无法识别编码的文件名");
+            return NO;
+        }
+
+        NSString *slashName = [decodedName stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+        if ([slashName hasPrefix:@"__MACOSX/"] || [slashName.lastPathComponent isEqualToString:@".DS_Store"] || [slashName hasSuffix:@"/"]) {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        NSString *safeRel = LCMHNormalizeSafeRelativePath(slashName);
+        if (!safeRel) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, [NSString stringWithFormat:@"检测到非法路径（防穿越保护）：%@", decodedName]);
+            return NO;
+        }
+
+        NSURL *target = [destDir URLByAppendingPathComponent:safeRel].URLByStandardizingPath;
+        if (![target.path hasPrefix:canonicalPrefix]) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"解压路径逃逸保护触发");
+            return NO;
+        }
+
+        [fm createDirectoryAtURL:target.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        FILE *fp = fopen(target.path.fileSystemRepresentation, "wb");
+        if (!fp) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, [NSString stringWithFormat:@"无法写入文件：%@", safeRel]);
+            return NO;
+        }
+
+        const void *buff = NULL;
+        size_t size = 0;
+        la_int64_t offset = 0;
+        uint64_t fileWritten = 0;
+        BOOL writeOK = YES;
+        int dr = ARCHIVE_OK;
+
+        while ((dr = archive_read_data_block(a, &buff, &size, &offset)) == ARCHIVE_OK) {
+            if (size == 0) continue;
+            if (fileWritten + size > limits.maxSingleFileBytes || runningBytes + size > limits.maxTotalUncompressedBytes) {
+                writeOK = NO;
+                if (error) *error = LCMHZipMakeError(LCMHZipErrorSizeLimitExceeded, @"压缩包解压体积超过安全上限");
+                break;
+            }
+            if (fwrite(buff, 1, size, fp) != size) {
+                writeOK = NO;
+                if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, @"写入磁盘失败（请检查剩余空间）");
+                break;
+            }
+            fileWritten += size;
+            runningBytes += size;
+        }
+        fclose(fp);
+
+        if (!writeOK) {
+            [fm removeItemAtURL:target error:nil];
+            archive_read_free(a);
+            return NO;
+        }
+        if (dr != ARCHIVE_EOF) {
+            [fm removeItemAtURL:target error:nil];
+            const char *emsg = archive_error_string(a);
+            NSString *desc = emsg ? [NSString stringWithUTF8String:emsg] : @"压缩流解码失败";
+            archive_read_free(a);
+            if ([desc.lowercaseString containsString:@"passphrase"] || [desc.lowercaseString containsString:@"encrypt"]) {
+                if (error) *error = LCMHZipMakeError(LCMHZipErrorEncryptedArchive, @"该压缩包加密，请先输入密码解压后再导入文件夹。");
+            } else {
+                if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, [NSString stringWithFormat:@"解压失败（%@）：%@", safeRel, desc]);
+            }
+            return NO;
+        }
+
+        if (progress) progress(entryCount, 0);
+    }
+
+    if (r != ARCHIVE_EOF) {
+        const char *emsg = archive_error_string(a);
+        NSString *desc = emsg ? [NSString stringWithUTF8String:emsg] : @"压缩包格式损坏";
+        archive_read_free(a);
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, [NSString stringWithFormat:@"读取压缩包目录失败：%@", desc]);
+        return NO;
+    }
+
+    archive_read_free(a);
+    if (entryCount == 0) {
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorInvalidFormat, @"压缩包内没有任何文件");
+        return NO;
+    }
+    return YES;
+}
+#endif
+
++ (BOOL)extractArchiveAtURL:(NSURL *)archiveURL
+             toDirectoryURL:(NSURL *)destDir
+                     limits:(nullable LCMHZipLimits *)limits
+                   progress:(nullable void (^)(NSUInteger, NSUInteger))progress
+                      error:(NSError **)error {
+    if (!limits) limits = [LCMHZipLimits defaultModArchiveLimits];
+    LCMHArchiveFormat fmt = LCMHDetectArchiveFormatAtURL(archiveURL);
+    if (fmt == LCMHArchiveFormatZIP) {
+        NSError *zipErr = nil;
+        if ([self extractZipAtURL:archiveURL toDirectoryURL:destDir limits:limits progress:progress error:&zipErr]) {
+            return YES;
+        }
+#ifdef LCMH_USE_LIBARCHIVE
+        // Fallback to libarchive for exotic ZIP compression methods (Deflate64 / LZMA-ZIP / BZip2-ZIP)
+        if (zipErr.code == LCMHZipErrorDecompressionFailed || zipErr.code == LCMHZipErrorInvalidFormat) {
+            [NSFileManager.defaultManager removeItemAtURL:destDir error:nil];
+            return [self extractWithLibarchiveAtURL:archiveURL toDirectoryURL:destDir limits:limits progress:progress error:error];
+        }
+#endif
+        if (error) *error = zipErr;
+        return NO;
+    }
+
+#ifdef LCMH_USE_LIBARCHIVE
+    if (fmt == LCMHArchiveFormatRAR || fmt == LCMHArchiveFormat7Z || fmt == LCMHArchiveFormatTAR) {
+        return [self extractWithLibarchiveAtURL:archiveURL toDirectoryURL:destDir limits:limits progress:progress error:error];
+    }
+#else
+    if (fmt == LCMHArchiveFormatRAR || fmt == LCMHArchiveFormat7Z) {
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, @"当前构建未启用 libarchive，暂不支持 .rar / .7z。");
+        return NO;
+    }
+#endif
+
+    if (error) *error = LCMHZipMakeError(LCMHZipErrorInvalidFormat, @"不支持的归档格式");
+    return NO;
+}
 
 + (BOOL)extractZipAtURL:(NSURL *)zipURL
          toDirectoryURL:(NSURL *)destDir
@@ -161,7 +386,6 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
                   error:(NSError **)error {
     if (!limits) limits = [LCMHZipLimits defaultModArchiveLimits];
     NSError *readErr = nil;
-    // Memory-mapped read keeps physical RAM footprint small even for large archives
     NSData *data = [NSData dataWithContentsOfURL:zipURL options:NSDataReadingMappedIfSafe error:&readErr];
     if (!data || data.length < 22) {
         if (error) *error = readErr ?: LCMHZipMakeError(LCMHZipErrorInvalidFormat, @"压缩包无效或为空");
@@ -171,7 +395,6 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
     const uint8_t *bytes = (const uint8_t *)data.bytes;
     size_t len = data.length;
 
-    // Locate End of Central Directory (scan backwards up to 65557 bytes)
     size_t maxBack = MIN(len, (size_t)65557);
     size_t eocdOffset = SIZE_MAX;
     for (size_t pos = len - 22; ; pos--) {
@@ -185,7 +408,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
         if (pos == 0 || (len - pos) >= maxBack) break;
     }
     if (eocdOffset == SIZE_MAX) {
-        if (error) *error = LCMHZipMakeError(LCMHZipErrorInvalidFormat, @"未找到 ZIP 索引目录（该文件可能不是标准 ZIP）");
+        if (error) *error = LCMHZipMakeError(LCMHZipErrorInvalidFormat, @"未找到 ZIP 索引目录");
         return NO;
     }
 
@@ -193,7 +416,6 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
     uint64_t cdSize = LCMHReadU32(bytes + eocdOffset + 12);
     uint64_t cdOffset = LCMHReadU32(bytes + eocdOffset + 16);
 
-    // Basic ZIP64 EOCD support for archives >4GB or >65535 entries
     if ((totalEntries == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) && eocdOffset >= 20) {
         size_t locPos = eocdOffset - 20;
         if (LCMHReadU32(bytes + locPos) == 0x07064B50) {
@@ -249,7 +471,6 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             return NO;
         }
 
-        // Parse ZIP64 extra field if needed
         const uint8_t *extraPtr = bytes + cursor + 46 + nameLen;
         if (uncompSize == 0xFFFFFFFF || compSize == 0xFFFFFFFF || localHeaderOffset == 0xFFFFFFFF) {
             size_t ep = 0;
@@ -268,7 +489,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             }
         }
 
-        NSString *rawName = LCMHDecodeZipFilename(bytes + cursor + 46, nameLen, gpFlag);
+        NSString *rawName = LCMHDecodeArchiveFilename(bytes + cursor + 46, nameLen, (gpFlag & 0x0800) == 0);
         cursor += 46 + nameLen + extraLen + commentLen;
 
         if (!rawName) {
@@ -276,7 +497,6 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             return NO;
         }
 
-        // Skip directories and macOS resource junk
         NSString *slashName = [rawName stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
         if ([slashName hasPrefix:@"__MACOSX/"] || [slashName.lastPathComponent isEqualToString:@".DS_Store"] ||
             [slashName hasSuffix:@"/"]) {
@@ -284,16 +504,13 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             continue;
         }
 
-        // Block UNIX symlinks
         uint32_t unixMode = (extAttrs >> 16) & 0xF000;
         if (unixMode == 0xA000) {
             if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"压缩包不允许包含符号链接");
             return NO;
         }
-
-        // Encrypted entry check
         if ((gpFlag & 0x0001) != 0) {
-            if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, @"暂不支持加密 ZIP，请先在「文件」或 DZIP 中解压后导入文件夹");
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorEncryptedArchive, @"该 ZIP 设有解压密码，暂不支持加密压缩包。");
             return NO;
         }
 
@@ -363,8 +580,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             uint64_t budget = MIN(limits.maxSingleFileBytes, limits.maxTotalUncompressedBytes - runningUncompressed);
             ok = LCMHInflateToFile(bytes + dataOffset, (size_t)compSize, fp, budget, &written, &actualCRC, error);
         } else {
-            if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed,
-                                                 [NSString stringWithFormat:@"不支持的 ZIP 压缩算法 (%u)，请用 DZIP 解压后导入文件夹", method]);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorDecompressionFailed, [NSString stringWithFormat:@"扩展 ZIP 算法 (%u)", method]);
             ok = NO;
         }
         fclose(fp);

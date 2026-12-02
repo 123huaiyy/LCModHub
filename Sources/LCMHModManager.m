@@ -80,6 +80,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.nexusDomain) d[@"nexusDomain"] = self.nexusDomain;
     if (self.nexusGameName) d[@"nexusGameName"] = self.nexusGameName;
     if (self.nexusGameId > 0) d[@"nexusGameId"] = @(self.nexusGameId);
+    if (self.gameBananaGameId > 0) d[@"gameBananaGameId"] = @(self.gameBananaGameId);
+    if (self.gameBananaGameName) d[@"gameBananaGameName"] = self.gameBananaGameName;
     if (self.customModSubdir) d[@"customModSubdir"] = self.customModSubdir;
     d[@"adapterOverride"] = @(self.adapterOverride);
     return d;
@@ -91,6 +93,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     c.nexusDomain = [dict[@"nexusDomain"] isKindOfClass:NSString.class] ? dict[@"nexusDomain"] : nil;
     c.nexusGameName = [dict[@"nexusGameName"] isKindOfClass:NSString.class] ? dict[@"nexusGameName"] : nil;
     c.nexusGameId = [dict[@"nexusGameId"] integerValue];
+    c.gameBananaGameId = [dict[@"gameBananaGameId"] integerValue];
+    c.gameBananaGameName = [dict[@"gameBananaGameName"] isKindOfClass:NSString.class] ? dict[@"gameBananaGameName"] : nil;
     c.customModSubdir = [dict[@"customModSubdir"] isKindOfClass:NSString.class] ? dict[@"customModSubdir"] : nil;
     c.adapterOverride = (dict[@"adapterOverride"] != nil) ? [dict[@"adapterOverride"] integerValue] : -1;
     return c;
@@ -257,6 +261,18 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
     if (ov.nexusGameId > 0) return ov.nexusGameId;
     return game.defaultNexusGameId;
+}
+
+- (NSInteger)effectiveGameBananaIdForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.gameBananaGameId > 0) return ov.gameBananaGameId;
+    return game.defaultGameBananaGameId;
+}
+
+- (nullable NSString *)effectiveGameBananaNameForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.gameBananaGameName.length > 0) return ov.gameBananaGameName;
+    return game.defaultGameBananaGameName;
 }
 
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game {
@@ -666,21 +682,16 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         };
 
         LCMHArchiveFormat fmt = LCMHDetectArchiveFormatAtURL(sourceURL);
-        if (fmt == LCMHArchiveFormatRAR || fmt == LCMHArchiveFormat7Z) {
-            NSString *extName = (fmt == LCMHArchiveFormatRAR) ? @"RAR" : @"7Z";
-            finish(nil, LCMHModError(2, [NSString stringWithFormat:@"暂不支持直接解压 .%@ 格式（iOS 系统库仅内置 ZIP）。请先用系统「文件」或 DZIP 解压成文件夹，再点击「导入文件夹」直接导入！", extName]));
-            return;
-        }
-
         [fm createDirectoryAtURL:tmpWorkDir withIntermediateDirectories:YES attributes:nil error:nil];
         NSURL *extractedDir = [tmpWorkDir URLByAppendingPathComponent:@"extracted" isDirectory:YES];
         [fm createDirectoryAtURL:extractedDir withIntermediateDirectories:YES attributes:nil error:nil];
 
         NSError *extractErr = nil;
-        if (fmt == LCMHArchiveFormatZIP) {
-            reportProgress(@"正在解压 ZIP 压缩包…");
-            if (![LCMHZipArchive extractZipAtURL:sourceURL toDirectoryURL:extractedDir limits:nil progress:nil error:&extractErr]) {
-                finish(nil, extractErr ?: LCMHModError(3, @"ZIP 解压失败"));
+        if (fmt == LCMHArchiveFormatZIP || fmt == LCMHArchiveFormatRAR || fmt == LCMHArchiveFormat7Z || fmt == LCMHArchiveFormatTAR) {
+            NSString *fmtLabel = (fmt == LCMHArchiveFormatRAR) ? @"RAR" : (fmt == LCMHArchiveFormat7Z) ? @"7Z" : (fmt == LCMHArchiveFormatTAR) ? @"TAR" : @"ZIP";
+            reportProgress([NSString stringWithFormat:@"正在使用内置引擎解压 %@ 压缩包…", fmtLabel]);
+            if (![LCMHZipArchive extractArchiveAtURL:sourceURL toDirectoryURL:extractedDir limits:nil progress:nil error:&extractErr]) {
+                finish(nil, extractErr ?: LCMHModError(3, [NSString stringWithFormat:@"%@ 解压失败", fmtLabel]));
                 return;
             }
         } else if (fmt == LCMHArchiveFormatDirectory) {
@@ -697,7 +708,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                 return;
             }
         } else {
-            finish(nil, LCMHModError(6, @"未识别的文件格式。支持 .zip、已解压的文件夹、.pak、.nro 与金手指 .txt。"));
+            finish(nil, LCMHModError(6, @"未识别的文件格式。支持 .zip / .rar / .7z / .tar.gz / 文件夹 / .pak / .nro / 金手指 .txt。"));
             return;
         }
 

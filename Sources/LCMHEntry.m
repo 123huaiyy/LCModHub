@@ -8,6 +8,7 @@
 @interface LCMHFloatingEntryController : NSObject
 @property (nonatomic, weak, nullable) UIWindow *attachedWindow;
 @property (nonatomic, strong, nullable) UIView *pillView;
+@property (nonatomic, assign) CGSize lastAppliedWindowSize;
 @property (nonatomic, strong, nullable) NSTimer *visibilityTimer;
 @property (nonatomic, assign) BOOL hubPresented;
 + (instancetype)sharedController;
@@ -61,12 +62,12 @@
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         UIWindowScene *ws = (UIWindowScene *)scene;
         for (UIWindow *w in ws.windows) {
-            if (w.isKeyWindow && !w.hidden && w.rootViewController != nil) {
+            if (w.isKeyWindow && !w.hidden && w.windowLevel == UIWindowLevelNormal && w.rootViewController != nil && w.bounds.size.width > 50.0) {
                 return w;
             }
         }
         for (UIWindow *w in ws.windows) {
-            if (!w.hidden && w.rootViewController != nil) {
+            if (!w.hidden && w.windowLevel == UIWindowLevelNormal && w.rootViewController != nil && w.bounds.size.width > 50.0) {
                 return w;
             }
         }
@@ -82,10 +83,18 @@
     if (!self.pillView) {
         [self buildPillView];
     }
+    BOOL needsReposition = NO;
     if (self.pillView.superview != win) {
         [win addSubview:self.pillView];
         self.attachedWindow = win;
+        needsReposition = YES;
+    }
+    if (!CGSizeEqualToSize(self.lastAppliedWindowSize, win.bounds.size)) {
+        needsReposition = YES;
+    }
+    if (needsReposition) {
         [self applySavedPositionInWindow:win];
+        self.lastAppliedWindowSize = win.bounds.size;
     }
     [win bringSubviewToFront:self.pillView];
 }
@@ -181,10 +190,11 @@
     }
     UIWindow *win = [self activeHostWindow];
     if (!win) return;
-    if (self.pillView.superview != win) {
+    if (self.pillView.superview != win || !CGSizeEqualToSize(self.lastAppliedWindowSize, win.bounds.size)) {
         [win addSubview:self.pillView];
         self.attachedWindow = win;
         [self applySavedPositionInWindow:win];
+        self.lastAppliedWindowSize = win.bounds.size;
     }
     BOOL guestActive = [LCMHHostBridge isMultitaskGuestVisibleInWindow:win];
     BOOL shouldHide = guestActive || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
