@@ -712,6 +712,63 @@ BOOL LCMHEnsureDmIOSEnvOverlay(NSURL *documentsURL, NSString *overlaySubdir, NSE
     return [finalText writeToURL:envURL atomically:YES encoding:NSUTF8StringEncoding error:error];
 }
 
+NSString * _Nullable LCMHMergeDmIOSRomFSOverlayValue(NSString * _Nullable envTxtContent,
+                                                     NSString *documentsPath,
+                                                     NSString * _Nullable currentEnvValue) {
+    if (envTxtContent.length == 0) return nil;
+    NSString *normalized = [envTxtContent stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    NSString *envOverlayVal = nil;
+    for (NSString *rawLine in [normalized componentsSeparatedByString:@"\n"]) {
+        NSString *trim = [rawLine stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (trim.length == 0 || [trim hasPrefix:@"#"]) continue;
+        NSRange eq = [trim rangeOfString:@"="];
+        if (eq.location == NSNotFound || eq.location == 0) continue;
+        NSString *k = [[trim substringToIndex:eq.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([k isEqualToString:@"DM_ROMFS_OVERLAY"]) {
+            envOverlayVal = [[trim substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            break;
+        }
+    }
+    if (envOverlayVal.length == 0) return nil;
+
+    NSString *cleanDocs = documentsPath ?: @"";
+    while (cleanDocs.length > 1 && [cleanDocs hasSuffix:@"/"]) {
+        cleanDocs = [cleanDocs substringToIndex:cleanDocs.length - 1];
+    }
+
+    NSMutableArray<NSString *> *merged = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    void (^addParts)(NSString *, BOOL) = ^(NSString *rawList, BOOL resolveRel) {
+        if (rawList.length == 0) return;
+        for (NSString *rawPart in [rawList componentsSeparatedByString:@":"]) {
+            NSString *part = [rawPart stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (part.length == 0) continue;
+            NSString *resolved = part;
+            if (resolveRel && ![part hasPrefix:@"/"] && cleanDocs.length > 0) {
+                NSString *normRel = LCMHNormalizeSafeRelativePath(part);
+                if (normRel.length > 0) {
+                    resolved = [cleanDocs stringByAppendingPathComponent:normRel];
+                }
+            }
+            while (resolved.length > 1 && [resolved hasSuffix:@"/"]) {
+                resolved = [resolved substringToIndex:resolved.length - 1];
+            }
+            if (resolved.length > 0 && ![seen containsObject:resolved]) {
+                [seen addObject:resolved];
+                [merged addObject:resolved];
+            }
+        }
+    };
+
+    // User's Documents/env.txt overlay roots ALWAYS take highest priority (prepended first)
+    addParts(envOverlayVal, YES);
+    // Preserve any launcher-configured overlay roots (e.g. PRAGMATA's bundled pragmata-textures) after user mods
+    addParts(currentEnvValue ?: @"", NO);
+
+    return merged.count > 0 ? [merged componentsJoinedByString:@":"] : nil;
+}
+
 static NSError *LCMHModError(NSInteger code, NSString *msg) {
     return [NSError errorWithDomain:@"com.lcmodhub.manager" code:code userInfo:@{NSLocalizedDescriptionKey: msg ?: @"Mod 操作失败"}];
 }
@@ -830,7 +887,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         NSString *mergedName = [NSString stringWithFormat:@"re_chunk_000.pak.patch_%03ld.pak", (long)nextPatch];
         NSURL *mergedURL = [modsDir URLByAppendingPathComponent:mergedName];
         NSError *packErr = nil;
-        if (!LCMHBuildMergedKPKAPakFromRoots(enabledPakRoots, mergedURL, self.mhriseUseDeflate, &mergedFileCount, &packErr)) {
+        if (!LCMHBuildMergedKPKAPakFromRootsEx(enabledPakRoots, mergedURL, self.mhriseUseDeflate, isSwitch2, &mergedFileCount, &packErr)) {
             if (error) *error = packErr ?: LCMHModError(11, @"打包 RE Engine KPKA 补丁失败");
             return NO;
         }
@@ -1173,7 +1230,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) {
             BOOL isSwitch2 = (adapter == LCMHModAdapterREEngineNSW2);
             reportProgress(isSwitch2
-                           ? @"正在转换 PC 路径 (natives/STM -> natives/NSW2) 并整理资产…"
+                           ? @"正在转换 PC 路径 (STM->NSW2) 并重排 Switch 2 纹理…"
                            : @"正在转换 PC 贴图 (.tex.28 -> Switch) 与路径映射…");
             NSError *convErr = nil;
             LCMHMHRiseConversionReport *rep = LCMHConvertAndStageREEngineModTree(extractedDir,

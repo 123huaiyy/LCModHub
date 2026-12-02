@@ -131,4 +131,11 @@ FOUNDATION_EXPORT BOOL LCMHEnsureDmIOSEnvOverlay(NSURL *documentsURL,
                                                  NSString *overlaySubdir,
                                                  NSError **error);
 
+/// Parses DM_ROMFS_OVERLAY from Documents/env.txt, resolves relative entries against documentsPath,
+/// and prepends them (deduplicated) ahead of currentEnvValue (e.g. PRAGMATA's bundled scene-texture overlay).
+/// Returns nil if envTxtContent defines no DM_ROMFS_OVERLAY value.
+FOUNDATION_EXPORT NSString * _Nullable LCMHMergeDmIOSRomFSOverlayValue(NSString * _Nullable envTxtContent,
+                                                                       NSString *documentsPath,
+                                                                       NSString * _Nullable currentEnvValue);
+
 NS_ASSUME_NONNULL_END

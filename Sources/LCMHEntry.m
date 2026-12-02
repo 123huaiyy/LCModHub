@@ -1,4 +1,8 @@
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
 #import "LCMHCommon.h"
 #import "LCMHHostBridge.h"
 #import "LCMHModManager.h"
@@ -264,10 +268,72 @@
 
 @end
 
+#pragma mark - DmIOS Guest Runtime Overlay Guard (Preserves env.txt DM_ROMFS_OVERLAY across PRAGMATA Lossless Launcher)
+
+static pthread_mutex_t gLCMHOverlayGuardLock = PTHREAD_MUTEX_INITIALIZER;
+static BOOL gLCMHOverlayGuardInstalled = NO;
+
+static void LCMHRestoreDmIOSOverlayFromEnvTxt(void) {
+    @autoreleasepool {
+        NSString *docsPath = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        if (docsPath.length == 0) return;
+        NSString *envPath = [docsPath stringByAppendingPathComponent:@"env.txt"];
+        NSString *envTxt = [NSString stringWithContentsOfFile:envPath encoding:NSUTF8StringEncoding error:nil];
+        if (envTxt.length == 0) return;
+
+        const char *curRaw = getenv("DM_ROMFS_OVERLAY");
+        NSString *curVal = curRaw ? [NSString stringWithUTF8String:curRaw] : nil;
+        NSString *merged = LCMHMergeDmIOSRomFSOverlayValue(envTxt, docsPath, curVal);
+        if (merged.length == 0) return;
+
+        if (!curVal || ![curVal isEqualToString:merged]) {
+            setenv("DM_ROMFS_OVERLAY", merged.UTF8String, 1);
+            fprintf(stderr, "[LCModHub] Restored DM_ROMFS_OVERLAY=%s (preserved user env.txt overlay)\n", merged.UTF8String);
+        }
+    }
+}
+
+static void LCMHInstallDmIOSOverlayGuardIfNeeded(void) {
+    pthread_mutex_lock(&gLCMHOverlayGuardLock);
+    if (gLCMHOverlayGuardInstalled) {
+        pthread_mutex_unlock(&gLCMHOverlayGuardLock);
+        return;
+    }
+    Class dmRootClass = NSClassFromString(@"DmRootVC");
+    if (!dmRootClass) {
+        pthread_mutex_unlock(&gLCMHOverlayGuardLock);
+        return;
+    }
+    SEL startSel = NSSelectorFromString(@"startGame");
+    Method startMethod = class_getInstanceMethod(dmRootClass, startSel);
+    if (!startMethod) {
+        pthread_mutex_unlock(&gLCMHOverlayGuardLock);
+        return;
+    }
+    void (*origStartGame)(id, SEL) = (void (*)(id, SEL))method_getImplementation(startMethod);
+    IMP wrapped = imp_implementationWithBlock(^(id selfObj) {
+        LCMHRestoreDmIOSOverlayFromEnvTxt();
+        origStartGame(selfObj, startSel);
+    });
+    method_setImplementation(startMethod, wrapped);
+    gLCMHOverlayGuardInstalled = YES;
+    pthread_mutex_unlock(&gLCMHOverlayGuardLock);
+    fprintf(stderr, "[LCModHub] Installed DmIOS DmRootVC.startGame DM_ROMFS_OVERLAY guard\n");
+}
+
 __attribute__((constructor))
 static void LCMHBootstrap(void) {
     @autoreleasepool {
         if (![LCMHHostBridge isLiveContainerHostUI]) {
+            // Running inside a guest app: install DmIOS overlay guard if this is a Switch/Switch 2 port
+            // (prevents PRAGMATA Lossless launcher's unsetenv("DM_ROMFS_OVERLAY") from dropping user mods/romfs).
+            LCMHInstallDmIOSOverlayGuardIfNeeded();
+            [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification
+                                                            object:nil
+                                                             queue:nil
+                                                        usingBlock:^(__unused NSNotification *note) {
+                LCMHInstallDmIOSOverlayGuardIfNeeded();
+            }];
             return;
         }
         LCMHLog(@"LCModHub v%@ (%@) initialized in LiveContainer %@ host UI",

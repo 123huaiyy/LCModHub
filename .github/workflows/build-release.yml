@@ -48,22 +48,13 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.md <<EOF
-          ## LCModHub ${TAG}（已装 Mod 封面缩略图 + 全屏双指缩放预览 + 旧档封面自动补全）
+          ## LCModHub ${TAG}锛堣瘑璐ㄥ瓨鍦?Switch 2 绾圭悊鑷姩杞爜 + GDeflate 瑙ｅ帇 + 鍚姩鍣ㄦ寕杞戒繚鎶わ級
 
-          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，100% Apple 系统库依赖、零方法交换、严格宿主守护）。
-
-          ### 本版新增 (${TAG})
-          - **🖼️ 「已装 Mod」列表全面加入圆角封面缩略图与全屏大图预览**：
-            - **工坊下载自动离线缓存封面**：从 N网 / 香蕉网 / Thunderstore / GitHub / Modrinth 下载安装 Mod 时，自动持久化保存官方封面图到本地暂存目录，断网也能秒显示。
-            - **本地 / 网页导入自动抓包内预览图**：从 3DM / 游侠 / 9DM / 本地压缩包导入时，自动扫描包内 \`preview.png\` / \`screenshot.jpg\` / \`About/Preview.png\` / \`cover\` 等预览图作为封面。
-            - **旧版已装 Mod 自动补全封面**：之前版本（如 v1.2.1）已装好的 N网 Mod 无需重装，更新打开后自动联网补回封面并离线缓存。
-            - **全屏双指缩放预览**：在「已装 Mod」里**直接点击左侧缩略图**（或点该行选择「🔍 查看封面大图预览」）即可全屏双指缩放查看高清封面图。
-          - **完整包含 v1.2.1 / v1.2.0 全部功能**：无死锁 Mod 管理器、类 Motrix 6 线程分片下载引擎（网页自动抓直链 + 断点续传 + 复制直链）、全网主流 Mod 站大一统、iOS \`realpath\` 解压修复、\`FirstNatives\` 降级与 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
-
-          ### 包含文件
-          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 11 组宿主端到端单元测试通过）
-          - \`SHA256SUMS.txt\`：SHA-256 校验和
-          EOF
+          鐙珛 iOS \`arm64\` 鍏ㄥ眬 \`.dylib\` 妯″潡锛堥潤鎬佸唴缃?\`libarchive 3.7.7\` + \`liblzma 5.6.4\`锛?00% Apple 绯荤粺搴撲緷璧栵紝涓ユ牸鍖哄垎 LiveContainer 瀹夸富 UI 涓庢父鎴忚繍琛屾€侊級銆?
+          ### 鏈増鏂板 (${TAG})
+          - **馃帹 璇嗚川瀛樺湪锛圥RAGMATA / Switch 2锛塒C 璐村浘鍏ㄨ嚜鍔ㄦ湰鏈鸿浆鐮?*锛?            - **鍐呯疆绾?C DirectStorage GDeflate v1 瑙ｅ帇鍣?*锛氳嚜鍔ㄨВ鍖?PC Steam Mod 涓?\`flags & 0x4000\` 鍘嬬缉鐨?\`.tex.251111100\`锛?2 璺苟琛?DEFLATE64锛夛紝涓嶅啀鍥犳湭瑙ｅ帇瀵艰嚧璐村浘鍙樼传/澶辨晥銆?            - **Switch 2 鍘熺敓 NVN2 Block-Linear 閲嶆帓**锛氳嚜鍔ㄥ皢 PC 绾挎€ц创鍥鹃噸鎺掍负 Switch 2 鍘熺敓 \`swizzle=3\`銆乗`marker=0x000100C9\`銆丼witch 2 GOB 搴忓垪锛圽`kox2/koy2\`锛夈€乗`padded % 512 == 0\`銆丮ip 鎴鑷?\`8x8\` 骞惰鍓熬閮ㄩ浂瀛楄妭锛屾敮鎸?BC7/BC1/BC4/BC5/RGBA8 绛夊叏閮ㄥ父鐢ㄦ牸寮忋€?            - **鍘熺敓 KPKA v4.2 琛ヤ竵鎵撳寘**锛氳瘑璐ㄥ瓨鍦紙NSW2锛夎ˉ涓佸崌绾т负涓庡畼鏂瑰畬鍏ㄤ竴鑷寸殑 \`KPKA v4.2 (feature=0x20)\`锛屽苟涓斿鏃х増宸插鍏ョ殑 PC 璐村浘浼氬湪閲嶆柊閮ㄧ讲鏃惰嚜鍔ㄦ棤缂濊浆鐮佸崌绾с€?          - **馃洝锔?DmIOS / 璇嗚川瀛樺湪鏃犳崯鐗堝惎鍔ㄥ櫒 \`DM_ROMFS_OVERLAY\` 鎸傝浇淇濇姢**锛?            - 瑙ｅ喅鏂扮増璇嗚川瀛樺湪 IPA锛堝弻妗ｅ満鏅创鍥?/ 鎻掑抚棰勭畻淇濇姢 / 鏃犳崯鍙鎬ч獙璇?/ 鏃犳崯鎬ц兘娴嬭瘯鐗堬級鍚姩鍣ㄧ偣銆屽紑濮嬫父鎴忋€嶆椂璋冪敤 \`unsetenv("DM_ROMFS_OVERLAY")\` 娓呯┖鐜╁ \`Documents/env.txt\` 鎸傝浇閰嶇疆瀵艰嚧 Mod 澶辨晥鐨勯棶棰樸€?            - 娓告垙姝ｅ紡鎸傝浇 RomFS 鍓嶈嚜鍔ㄦ妸 \`Documents/env.txt\` 涓殑 \`mods/romfs\` 缃《鍚堝苟鍥?\`DM_ROMFS_OVERLAY\`锛屽悓鏃跺畬鏁翠繚鐣?IPA 鑷甫鐨?\`pragmata-textures\` 鍦烘櫙璐村浘浼樺寲灞傦紙浜掍笉鍐茬獊锛夈€?          - **瀹屾暣淇濈暀 v1.3.0 / v1.2.2 鍏ㄩ儴鍔熻兘**锛氬叏骞冲彴闈?Switch 绉绘娓告垙閫傞厤鍣紙杈圭紭涓栫晫 / 鏉€鎴皷濉?2 / 鏆楅粦鍦扮墷 / 鏄熼湶璋?/ 绌烘礊楠戝＋锛夈€佸凡瑁?Mod 灏侀潰缂╃暐鍥句笌鍙屾寚缂╂斁棰勮銆? 绾跨▼鍒嗙墖涓嬭浇寮曟搸銆丮HRise PC->Switch 绾圭悊杞崲涓庢椿鍔ㄤ换鍔¤В閿併€?
+          ### 鍖呭惈鏂囦欢
+          - \`LCModHub.dylib\`锛歩OS arm64 鐙珛鍔ㄦ€佸簱锛堥浂璀﹀憡缂栬瘧 + Mach-O 鏍￠獙 + 鍏ㄥ 16 缁勫涓荤鍒扮鍗曞厓娴嬭瘯閫氳繃锛?          - \`SHA256SUMS.txt\`锛歋HA-256 鏍￠獙鍜?          EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
