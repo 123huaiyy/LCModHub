@@ -1400,7 +1400,7 @@
         return [NSString stringWithFormat:@"已安装 Mod (%lu)", (unsigned long)self.installedMods.count];
     }
     if (section == 0) return @"当前游戏适配与站点绑定";
-    if (section == 1) return @"怪物猎人崛起 (MHRise) PC->Switch 转换";
+    if (section == 1) return @"RE Engine (崛起 / PRAGMATA) PC->Switch 转换";
     if (section == 2) return @"内置多线程下载器（类 Motrix）与解压引擎";
     return @"模块与诊断";
 }
@@ -1415,8 +1415,9 @@
         if (section == 0) {
             if (!self.selectedGame) return 1;
             LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame];
-            if (ad == LCMHModAdapterMHRise) return 3; // Status + Event Quest Unlocker + Rebuild PAK
-            if (ad == LCMHModAdapterMHGU) return 2;   // Status + Event Quest Unlocker
+            if (ad == LCMHModAdapterMHRise) return 3;       // Status + Event Quest Unlocker + Rebuild PAK
+            if (ad == LCMHModAdapterREEngineNSW2) return 2; // Status + Rebuild NSW2 PAK
+            if (ad == LCMHModAdapterMHGU) return 2;         // Status + Event Quest Unlocker
             return 1;
         }
         return MAX(1, (NSInteger)self.installedMods.count);
@@ -1447,9 +1448,11 @@
 - (NSString *)adapterDisplayName:(LCMHModAdapterType)ad {
     switch (ad) {
         case LCMHModAdapterMHRise: return @"MHRise (PC .tex.28 转 Switch + 合并 PAK)";
+        case LCMHModAdapterREEngineNSW2: return @"RE Engine Switch 2 (PC 转 NSW2 + 自动挂载 PAK)";
         case LCMHModAdapterMHGU: return @"MHGU (data/mods 下划线开关 + Forge .nro)";
-        case LCMHModAdapterSwitchOverlay: return @"nxnative Switch (Documents/mods 覆盖)";
-        default: return @"通用目录 (Documents/mods 无损增删)";
+        case LCMHModAdapterSwitchOverlay: return @"DmIOS Switch (RomFS 覆盖 + 自动 env.txt)";
+        case LCMHModAdapterModSubfolder: return @"PC/原生移植 (每 Mod 独立子目录)";
+        default: return @"通用目录 (Documents/子目录直拷)";
     }
 }
 
@@ -1523,7 +1526,9 @@
             return c;
         }
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        c.textLabel.text = @"立即重新打包 MHRise 合并补丁 (.pak)";
+        c.textLabel.text = (ad == LCMHModAdapterREEngineNSW2)
+            ? @"立即重新打包 Switch 2 合并补丁 (.pak) 并配置 env.txt"
+            : @"立即重新打包 MHRise 合并补丁 (.pak)";
         c.textLabel.textColor = UIColor.systemTealColor;
         c.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
         c.imageView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
@@ -1657,8 +1662,10 @@
             c.textLabel.text = @"Mod 适配引擎";
             LCMHModAdapterType ad = self.selectedGame ? [mgr effectiveAdapterForGame:self.selectedGame] : LCMHModAdapterGenericFolder;
             c.detailTextLabel.text = (ad == LCMHModAdapterMHRise) ? @"MHRise" :
+                                     (ad == LCMHModAdapterREEngineNSW2) ? @"Switch 2 RE" :
                                      (ad == LCMHModAdapterMHGU) ? @"MHGU" :
-                                     (ad == LCMHModAdapterSwitchOverlay) ? @"Switch覆盖" : @"通用目录";
+                                     (ad == LCMHModAdapterSwitchOverlay) ? @"Switch覆盖" :
+                                     (ad == LCMHModAdapterModSubfolder) ? @"独立子目录" : @"通用目录";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"自定义游戏内目标目录";
@@ -1670,8 +1677,8 @@
 
     if (indexPath.section == 1) {
         if (indexPath.row == 0) {
-            c.textLabel.text = @"MHRise PAK Patch 槽位";
-            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2) ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex] : @"自动检测（默认 002）";
+            c.textLabel.text = @"RE Engine PAK Patch 槽位";
+            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2) ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex] : @"自动（崛起002 / PRAGMATA 004）";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"PAK 启用 DEFLATE 压缩（省空间）";
@@ -1769,7 +1776,10 @@
             } else if (indexPath.row == 1 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
                 [self openEventQuestUnlocker];
             } else if (self.selectedGame) {
-                [self showBusyAlertTitle:@"正在重新打包…" message:@"正在合并所有已启用的 MHRise Mod 为 KPKA .pak"];
+                NSString *busyMsg = (ad == LCMHModAdapterREEngineNSW2)
+                    ? @"正在合并已启用的 Switch 2 Mod 为 KPKA .pak 并同步 env.txt"
+                    : @"正在合并所有已启用的 MHRise Mod 为 KPKA .pak";
+                [self showBusyAlertTitle:@"正在重新打包…" message:busyMsg];
                 __weak typeof(self) weakSelf = self;
                 [[LCMHModManager sharedManager] rebuildMHRiseDeploymentForGame:self.selectedGame completion:^(BOOL ok, NSString *msg) {
                     [weakSelf dismissBusyAlertWithCompletion:^{ [weakSelf showAlertTitle:ok ? @"打包完成" : @"打包失败" message:msg ?: @""]; }];
@@ -1872,10 +1882,12 @@
         [[LCMHModManager sharedManager] setOverrideConfig:ov forGameKey:weakSelf.selectedGame.gameKey];
     };
     [ac addAction:[UIAlertAction actionWithTitle:@"自动识别（推荐）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(-1); }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"MHRise（PC 自动转 Switch + 合并 PAK）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterMHRise); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"MHRise（PC .tex.28 转 Switch + 合并 PAK）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterMHRise); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"RE Engine Switch 2（PRAGMATA：PC 转 NSW2 + 自动挂载 PAK）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterREEngineNSW2); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"MHGU（data/mods 下划线开关 + .nro）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterMHGU); }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"nxnative Switch（Documents/mods 覆盖）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterSwitchOverlay); }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"通用目录（Documents/自定义子目录）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterGenericFolder); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"DmIOS Switch（mods/romfs 覆盖 + 自动 env.txt）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterSwitchOverlay); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"PC/原生移植（边缘世界 / 杀戮尖塔2 / 暗黑地牢独立子目录）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterModSubfolder); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"通用目录（Documents/自定义子目录直拷）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterGenericFolder); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = self.view;
     ac.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);

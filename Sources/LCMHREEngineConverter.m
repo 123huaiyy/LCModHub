@@ -959,10 +959,13 @@ BOOL LCMHBuildMergedKPKAPakFromRoots(NSArray<NSURL *> *rootDirectories,
     return ok;
 }
 
-#pragma mark - MHRise PC -> Switch Mod Tree Staging & Analysis
+#pragma mark - RE Engine PC -> Switch / Switch 2 Mod Tree Staging & Analysis
 
-static NSString * _Nullable LCMHExtractNativesRelativePath(NSString *relPath, BOOL *wasSTMOut) {
+static NSString * _Nullable LCMHExtractNativesRelativePathForTarget(NSString *relPath,
+                                                                    LCMHREEngineTargetPlatform targetPlatform,
+                                                                    BOOL *wasSTMOut) {
     if (wasSTMOut) *wasSTMOut = NO;
+    NSString *targetPrefix = (targetPlatform == LCMHREEngineTargetNSW2) ? @"natives/NSW2/" : @"natives/NSW/";
     NSArray<NSString *> *parts = [relPath componentsSeparatedByString:@"/"];
     for (NSUInteger i = 0; i < parts.count; i++) {
         if ([parts[i].lowercaseString isEqualToString:@"natives"] && i + 2 < parts.count) {
@@ -971,18 +974,36 @@ static NSString * _Nullable LCMHExtractNativesRelativePath(NSString *relPath, BO
             NSString *tail = [rest componentsJoinedByString:@"/"];
             if ([platform isEqualToString:@"STM"] || [platform isEqualToString:@"X64"]) {
                 if (wasSTMOut) *wasSTMOut = YES;
-                return [@"natives/NSW/" stringByAppendingString:tail];
-            } else if ([platform isEqualToString:@"NSW"]) {
-                return [@"natives/NSW/" stringByAppendingString:tail];
+                return [targetPrefix stringByAppendingString:tail];
+            } else if ([platform isEqualToString:@"NSW"] || [platform isEqualToString:@"NSW2"]) {
+                return [targetPrefix stringByAppendingString:tail];
             }
         }
     }
     return nil;
 }
 
+static BOOL LCMHShouldSkipJunkAssetInNatives(NSString *relPath) {
+    NSString *nameLow = relPath.lastPathComponent.lowercaseString;
+    NSString *ext = nameLow.pathExtension;
+    // Author source textures / docs / duplicate backup copies inside natives/
+    if ([@[@"dds", @"png", @"jpg", @"jpeg", @"webp", @"ini", @"md", @"bak", @"orig", @"psd"] containsObject:ext]) {
+        return YES;
+    }
+    if ([nameLow containsString:@" - copy."]) {
+        return YES;
+    }
+    return NO;
+}
+
 static BOOL LCMHIsTex28Path(NSString *path) {
     NSString *lower = path.lowercaseString;
     return [lower hasSuffix:@".tex.28"] || [lower hasSuffix:@".tex.30"];
+}
+
+static BOOL LCMHIsModernRETexPath(NSString *path) {
+    NSString *lower = path.lowercaseString;
+    return [lower containsString:@".tex."];
 }
 
 static BOOL LCMHIsStreamingTexPath(NSString *path) {
@@ -1013,6 +1034,14 @@ static BOOL LCMHLooksLikeAtmosphereCheatFile(NSURL *fileURL) {
 LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *extractedSourceDir,
                                                                         NSURL *stagedOutputDir,
                                                                         NSError **error) {
+    return LCMHConvertAndStageREEngineModTree(extractedSourceDir, stagedOutputDir, LCMHREEngineTargetNSW, error);
+}
+
+LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageREEngineModTree(NSURL *extractedSourceDir,
+                                                                          NSURL *stagedOutputDir,
+                                                                          LCMHREEngineTargetPlatform targetPlatform,
+                                                                          NSError **error) {
+    BOOL isNSW2 = (targetPlatform == LCMHREEngineTargetNSW2);
     NSFileManager *fm = NSFileManager.defaultManager;
     [fm removeItemAtURL:stagedOutputDir error:nil];
     if (![fm createDirectoryAtURL:stagedOutputDir withIntermediateDirectories:YES attributes:nil error:error]) {
@@ -1032,6 +1061,7 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
     NSString *srcPrefix = [srcRoot hasSuffix:@"/"] ? srcRoot : [srcRoot stringByAppendingString:@"/"];
 
     NSUInteger streamingTexCount = 0;
+    NSUInteger modernTexCount = 0;
 
     for (NSURL *fileURL in en) {
         @autoreleasepool {
@@ -1050,18 +1080,21 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
                 continue;
             }
 
-            // 2. Check for natives/STM/... or natives/NSW/...
+            // 2. Check for natives/STM/... or natives/NSW/... or natives/NSW2/...
             BOOL wasSTM = NO;
-            NSString *nswRel = LCMHExtractNativesRelativePath(rel, &wasSTM);
-            if (nswRel.length > 0) {
-                NSURL *dest = [pakRootDir URLByAppendingPathComponent:nswRel];
+            NSString *mappedRel = LCMHExtractNativesRelativePathForTarget(rel, targetPlatform, &wasSTM);
+            if (mappedRel.length > 0) {
+                if (LCMHShouldSkipJunkAssetInNatives(mappedRel)) {
+                    continue;
+                }
+                NSURL *dest = [pakRootDir URLByAppendingPathComponent:mappedRel];
                 [fm createDirectoryAtURL:dest.URLByDeletingLastPathComponent
              withIntermediateDirectories:YES
                               attributes:nil
                                    error:nil];
 
-                if (LCMHIsTex28Path(nswRel)) {
-                    if (wasSTM && LCMHIsStreamingTexPath(nswRel)) {
+                if (!isNSW2 && LCMHIsTex28Path(mappedRel)) {
+                    if (wasSTM && LCMHIsStreamingTexPath(mappedRel)) {
                         // Streaming textures lack full headers on their own; copy through and record advisory note
                         streamingTexCount++;
                     }
@@ -1092,6 +1125,9 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
                         report.copiedAssets++;
                     }
                 } else {
+                    if (isNSW2 && LCMHIsModernRETexPath(mappedRel)) {
+                        modernTexCount++;
+                    }
                     [fm removeItemAtURL:dest error:nil];
                     [fm copyItemAtURL:fileURL toURL:dest error:nil];
                     report.copiedAssets++;
@@ -1133,18 +1169,26 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
         [report.warnings addObject:[NSString stringWithFormat:@"已自动忽略 %lu 个 PC 专属 REFramework/Lua/DLL 脚本文件（Switch/nxnative 仅支持模型/贴图/动作/参数资产与金手指，无法运行 Windows x64 DLL/Lua）。", (unsigned long)report.skippedIncompatibleScripts]];
     }
     if (report.directPakFiles > 0 && report.convertedTextures == 0 && report.copiedAssets == 0) {
-        [report.warnings addObject:@"检测到直接打包的 .pak 文件：若该 .pak 原本是 PC 版（含 natives/STM 哈希），Switch 版引擎将无法命中路径；请优先在 N 网下载 Fluffy 松散文件版（natives/STM/...）让本工具自动转换。"];
+        [report.warnings addObject:isNSW2
+            ? @"检测到直接打包的 .pak 文件：若该 .pak 原本是 PC 版（含 natives/STM 哈希），Switch 2 引擎将无法命中 natives/NSW2 路径；请优先下载 Fluffy 松散文件版让本工具自动重映射。"
+            : @"检测到直接打包的 .pak 文件：若该 .pak 原本是 PC 版（含 natives/STM 哈希），Switch 版引擎将无法命中路径；请优先在 N 网下载 Fluffy 松散文件版（natives/STM/...）让本工具自动转换。"];
     }
 
     NSMutableArray<NSString *> *parts = [NSMutableArray array];
-    if (report.convertedTextures > 0) {
-        [parts addObject:[NSString stringWithFormat:@"PC->Switch 纹理转换 %lu 个", (unsigned long)report.convertedTextures]];
-    }
-    if (report.alreadySwitchTextures > 0) {
-        [parts addObject:[NSString stringWithFormat:@"Switch 原生纹理 %lu 个", (unsigned long)report.alreadySwitchTextures]];
-    }
-    if (report.copiedAssets > 0) {
-        [parts addObject:[NSString stringWithFormat:@"资产文件 %lu 个", (unsigned long)report.copiedAssets]];
+    if (isNSW2 && report.copiedAssets > 0) {
+        [parts addObject:[NSString stringWithFormat:@"PC->NSW2 映射 %lu 个资产%@",
+                          (unsigned long)report.copiedAssets,
+                          modernTexCount > 0 ? [NSString stringWithFormat:@"（含 %lu 张贴图）", (unsigned long)modernTexCount] : @""]];
+    } else {
+        if (report.convertedTextures > 0) {
+            [parts addObject:[NSString stringWithFormat:@"PC->Switch 纹理转换 %lu 个", (unsigned long)report.convertedTextures]];
+        }
+        if (report.alreadySwitchTextures > 0) {
+            [parts addObject:[NSString stringWithFormat:@"Switch 原生纹理 %lu 个", (unsigned long)report.alreadySwitchTextures]];
+        }
+        if (report.copiedAssets > 0) {
+            [parts addObject:[NSString stringWithFormat:@"资产文件 %lu 个", (unsigned long)report.copiedAssets]];
+        }
     }
     if (report.directPakFiles > 0) {
         [parts addObject:[NSString stringWithFormat:@"独立 PAK %lu 个", (unsigned long)report.directPakFiles]];
@@ -1158,7 +1202,10 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
 
     if (parts.count == 0) {
         if (error) {
-            *error = LCMHREMakeError(30, @"压缩包中未检测到可用的 MHRise Mod 文件（natives/STM、natives/NSW、.pak 或金手指 .txt）。如果这是纯 REFramework/Lua 脚本 Mod，Switch/nxnative 暂无法运行。");
+            NSString *errMsg = isNSW2
+                ? @"压缩包中未检测到可用的 RE Engine Mod 文件（natives/STM、natives/NSW2、.pak 或金手指 .txt）。如果这是纯 REFramework/Lua 脚本 Mod，Switch 2/nxnative 暂无法运行。"
+                : @"压缩包中未检测到可用的 MHRise Mod 文件（natives/STM、natives/NSW、.pak 或金手指 .txt）。如果这是纯 REFramework/Lua 脚本 Mod，Switch/nxnative 暂无法运行。";
+            *error = LCMHREMakeError(30, errMsg);
         }
         return nil;
     }
@@ -1169,16 +1216,23 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
 
 NSInteger LCMHDetectSuggestedMHRisePatchIndex(NSURL *gameDocumentsURL,
                                               NSSet<NSString *> * _Nullable managedPakNames) {
+    return LCMHDetectSuggestedREEnginePatchIndex(gameDocumentsURL, managedPakNames, 1);
+}
+
+NSInteger LCMHDetectSuggestedREEnginePatchIndex(NSURL *gameDocumentsURL,
+                                                NSSet<NSString *> * _Nullable managedPakNames,
+                                                NSInteger minBasePatchIndex) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:@"^re_chunk_000\\.pak\\.patch_(\\d{3})\\.pak$"
                                                                         options:NSRegularExpressionCaseInsensitive
                                                                           error:nil];
-    NSInteger maxExisting = 1; // MHRise 16.0.2 Switch update always has at least patch_001.pak
+    NSInteger maxExisting = MAX((NSInteger)1, minBasePatchIndex);
 
     NSArray<NSURL *> *scanDirs = @[
         gameDocumentsURL,
         [gameDocumentsURL URLByAppendingPathComponent:@"romfs"],
         [gameDocumentsURL URLByAppendingPathComponent:@"mods"],
+        [gameDocumentsURL URLByAppendingPathComponent:@"mods/romfs"],
         [gameDocumentsURL URLByAppendingPathComponent:@"data"],
     ];
 

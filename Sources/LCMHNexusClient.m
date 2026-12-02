@@ -171,10 +171,16 @@ didFinishDownloadingToURL:(NSURL *)location {
     return NO;
 }
 
-static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable gameDomain, NSInteger gameId, LCMHWorkshopSource source) {
-    if (adapter == LCMHModAdapterMHRise) return YES;
+static BOOL LCMHIsREEngineNSW2Target(LCMHModAdapterType adapter, NSString * _Nullable gameDomain) {
+    if (adapter == LCMHModAdapterREEngineNSW2) return YES;
     NSString *d = (gameDomain ?: @"").lowercaseString;
-    if ([d isEqualToString:@"monsterhunterrise"]) return YES;
+    return [d isEqualToString:@"pragmata"];
+}
+
+static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Nullable gameDomain, NSInteger gameId, LCMHWorkshopSource source) {
+    if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) return YES;
+    NSString *d = (gameDomain ?: @"").lowercaseString;
+    if ([d isEqualToString:@"monsterhunterrise"] || [d isEqualToString:@"pragmata"]) return YES;
     if (source == LCMHWorkshopSourceNexus && gameId == 4095) return YES;
     if (source == LCMHWorkshopSourceGameBanana && gameId == 8898) return YES;
     return NO;
@@ -187,7 +193,8 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
     NSString *combined = [NSString stringWithFormat:@"%@ %@ %@", title, summary, cat];
 
     BOOL isManagedCSharp = [self isManagedCSharpGameDomain:mod.gameDomain gameId:mod.gameId source:mod.source];
-    BOOL isMHRise = LCMHIsMHRiseTarget(adapter, mod.gameDomain, mod.gameId, mod.source);
+    BOOL isREEnginePak = LCMHIsREEnginePakTarget(adapter, mod.gameDomain, mod.gameId, mod.source);
+    BOOL isREEngineNSW2 = LCMHIsREEngineNSW2Target(adapter, mod.gameDomain);
 
     // 1. Check explicit NexusMods required mods FIRST (highest accuracy!)
     NSArray<NSString *> *firstNativesNeedles = @[@"firstnatives", @"first natives", @"loose file loader"];
@@ -206,9 +213,9 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
     for (NSString *req in mod.requiredModNames) {
         NSString *rl = req.lowercaseString;
 
-        // FirstNatives on MHRise: PC loose-file loader only -> bypassable via Switch KPKA .pak conversion!
+        // FirstNatives on RE Engine (MHRise / PRAGMATA): PC loose-file loader only -> bypassable via Switch KPKA .pak conversion!
         BOOL matchedFirstNatives = NO;
-        if (isMHRise) {
+        if (isREEnginePak) {
             for (NSString *fn in firstNativesNeedles) {
                 if ([rl containsString:fn]) {
                     [hitFirstNativesReqs addObject:req];
@@ -240,7 +247,7 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
                 break;
             }
         }
-        if (!matchedHard && !isMHRise && ([rl containsString:@"firstnatives"] || [rl containsString:@"first natives"])) {
+        if (!matchedHard && !isREEnginePak && ([rl containsString:@"firstnatives"] || [rl containsString:@"first natives"])) {
             [hitHardReqs addObject:req];
             matchedHard = YES;
         }
@@ -302,7 +309,7 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
     // 3. Category check (Utilities / Tools / ReShade / Script)
     if ([cat containsString:@"reshade"] || [cat containsString:@"utilities"] || [cat containsString:@"tools"] ||
         [cat containsString:@"save games"] || [cat containsString:@"script"]) {
-        if (isMHRise) {
+        if (isREEnginePak) {
             mod.compatLevel = LCMHCompatIncompatible;
             mod.compatBadgeText = @"🔴 不可用";
             mod.compatReason = [NSString stringWithFormat:@"分类为「%@」，通常为 PC 工具/着色器/脚本，Switch(nxnative) 无法直接运行。", mod.categoryName ?: @"工具"];
@@ -319,16 +326,17 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
         return;
     }
 
-    // 4. FirstNatives downgrade on MHRise: Yellow advisory (NOT red, NOT hidden by filter!)
-    BOOL mentionsFirstNatives = isMHRise && ([combined containsString:@"firstnatives"] || [combined containsString:@"first natives"]);
+    // 4. FirstNatives downgrade on RE Engine (MHRise / PRAGMATA): Yellow advisory (NOT red, NOT hidden by filter!)
+    BOOL mentionsFirstNatives = isREEnginePak && ([combined containsString:@"firstnatives"] || [combined containsString:@"first natives"]);
     if (hitFirstNativesReqs.count > 0 || mentionsFirstNatives) {
         mod.compatLevel = LCMHCompatNeedsCheck;
         mod.compatBadgeText = @"🟡 仅PC需·转PAK绕过";
+        NSString *targetDesc = isREEngineNSW2 ? @"自动映射 natives/NSW2 并打包 KPKA .pak" : @"自动转 Switch .tex.28 并打包 KPKA .pak";
         if (hitFirstNativesReqs.count > 0) {
-            mod.compatReason = [NSString stringWithFormat:@"仅 PC 需要，转 PAK 可绕过（检测到前置：%@）。该前置仅用于 PC 端加载松散文件，下载松散/Fluffy 版后由 LCModHub 自动转 Switch .tex.28 并打包 KPKA .pak 即可绕过生效！",
-                                [hitFirstNativesReqs componentsJoinedByString:@"、"]];
+            mod.compatReason = [NSString stringWithFormat:@"仅 PC 需要，转 PAK 可绕过（检测到前置：%@）。该前置仅用于 PC 端加载松散文件，下载松散/Fluffy 版后由 LCModHub %@即可绕过生效！",
+                                [hitFirstNativesReqs componentsJoinedByString:@"、"], targetDesc];
         } else {
-            mod.compatReason = @"仅 PC 需要，转 PAK 可绕过（检测到 FirstNatives 说明）。下载松散/Fluffy 版后由 LCModHub 自动转 Switch .tex.28 并打包 KPKA .pak 即可绕过生效！";
+            mod.compatReason = [NSString stringWithFormat:@"仅 PC 需要，转 PAK 可绕过（检测到 FirstNatives 说明）。下载松散/Fluffy 版后由 LCModHub %@即可绕过生效！", targetDesc];
         }
         return;
     }
@@ -377,11 +385,13 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
         if ([combined containsString:kw]) { isAsset = YES; break; }
     }
 
-    if (isMHRise) {
+    if (isREEnginePak) {
         if (isAsset || mod.source == LCMHWorkshopSourceGameBanana) {
             mod.compatLevel = LCMHCompatLikelyCompatible;
-            mod.compatBadgeText = @"🟢 可转Switch";
-            mod.compatReason = @"外观/模型/贴图/音效资产类且无 REFramework 依赖：下载松散版（Fluffy / natives/STM）后由本工具自动转 Switch .tex.28 并打包 .pak！";
+            mod.compatBadgeText = isREEngineNSW2 ? @"🟢 可转Switch2" : @"🟢 可转Switch";
+            mod.compatReason = isREEngineNSW2
+                ? @"外观/模型/贴图资产类且无 REFramework 依赖：下载 Fluffy/松散版（natives/STM）后由本工具自动映射 natives/NSW2、打包 KPKA .pak 并自动写入 env.txt！"
+                : @"外观/模型/贴图/音效资产类且无 REFramework 依赖：下载松散版（Fluffy / natives/STM）后由本工具自动转 Switch .tex.28 并打包 .pak！";
         } else {
             mod.compatLevel = LCMHCompatNeedsCheck;
             mod.compatBadgeText = @"🟡 需确认";
@@ -390,12 +400,12 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
         return;
     }
 
-    if (isAsset || adapter == LCMHModAdapterGenericFolder) {
+    if (isAsset || adapter == LCMHModAdapterGenericFolder || adapter == LCMHModAdapterModSubfolder) {
         if (isAsset) {
             mod.compatLevel = LCMHCompatLikelyCompatible;
             mod.compatBadgeText = @"🟢 大概率可用";
             mod.compatReason = isManagedCSharp
-                ? @"资源/内容/数据类 Mod 且未检测到 Windows 原生程序前置，支持内置自动解压（ZIP/RAR/7Z）部署。"
+                ? @"资源/内容/数据类 Mod 且未检测到 Windows 原生程序前置，支持内置自动解压并按独立子目录无冲突部署。"
                 : @"资源/贴图/立绘/数据类 Mod 且未检测到 PC 专属 DLL 注入前置，支持自动解压（ZIP/RAR/7Z）部署。";
         } else {
             mod.compatLevel = LCMHCompatNeedsCheck;
@@ -425,7 +435,8 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
     NSString *ext = (file.uri.pathExtension.length ? file.uri.pathExtension : file.name.pathExtension).lowercaseString;
 
     BOOL isManagedCSharp = [self isManagedCSharpGameDomain:gameDomain gameId:gameId source:source];
-    BOOL isMHRise = LCMHIsMHRiseTarget(adapter, gameDomain, gameId, source);
+    BOOL isREEnginePak = LCMHIsREEnginePakTarget(adapter, gameDomain, gameId, source);
+    BOOL isREEngineNSW2 = LCMHIsREEngineNSW2Target(adapter, gameDomain);
 
     BOOL isHardBadExt = [@[@"exe", @"msi", @"bat", @"ct", @"lua", @"asi"] containsObject:ext] ||
                         (!isManagedCSharp && [ext isEqualToString:@"dll"]);
@@ -464,7 +475,7 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
         }
     }
 
-    if (isMHRise) {
+    if (isREEnginePak) {
         if ([nameLow containsString:@"switch"] || [nameLow containsString:@"nsw"]) {
             file.fileCompatLevel = LCMHCompatLikelyCompatible;
             file.fileCompatNote = @"🟢 Switch 原生版，一键直装";
@@ -472,17 +483,23 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
         }
         if ([nameLow containsString:@"firstnatives"] || [nameLow containsString:@"first natives"]) {
             file.fileCompatLevel = LCMHCompatNeedsCheck;
-            file.fileCompatNote = @"🟡 仅 PC 需要 FirstNatives，转 PAK 可绕过（支持自动转 Switch）";
+            file.fileCompatNote = isREEngineNSW2
+                ? @"🟡 仅 PC 需要 FirstNatives，转 PAK 可绕过（支持自动映射 NSW2）"
+                : @"🟡 仅 PC 需要 FirstNatives，转 PAK 可绕过（支持自动转 Switch）";
             return;
         }
         if ([nameLow containsString:@"fluffy"] || [nameLow containsString:@"loose"] || [nameLow containsString:@"natives"]) {
             file.fileCompatLevel = LCMHCompatLikelyCompatible;
-            file.fileCompatNote = @"🟢 Fluffy/松散版，完美支持自动转 Switch";
+            file.fileCompatNote = isREEngineNSW2
+                ? @"🟢 Fluffy/松散版，支持自动映射 NSW2 + 打包 PAK"
+                : @"🟢 Fluffy/松散版，完美支持自动转 Switch";
             return;
         }
-        if ([nameLow containsString:@"pak"] && ![nameLow containsString:@"switch"]) {
+        if ([nameLow containsString:@"pak"] && ![nameLow containsString:@"switch"] && ![nameLow containsString:@"nsw"]) {
             file.fileCompatLevel = LCMHCompatNeedsCheck;
-            file.fileCompatNote = @"🟡 PC PAK 版可能无法被 Switch 识别，优先选 Fluffy 松散版";
+            file.fileCompatNote = isREEngineNSW2
+                ? @"🟡 PC PAK 版可能无法命中 NSW2 路径，优先选 Fluffy 松散版"
+                : @"🟡 PC PAK 版可能无法被 Switch 识别，优先选 Fluffy 松散版";
             return;
         }
     }

@@ -11,6 +11,8 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
     LCMHModAdapterMHRise = 1,
     LCMHModAdapterMHGU = 2,
     LCMHModAdapterSwitchOverlay = 3,
+    LCMHModAdapterREEngineNSW2 = 4,
+    LCMHModAdapterModSubfolder = 5,
 };
 
 @interface LCMHGameEntry : NSObject
@@ -47,6 +49,9 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
 
 /// Scans installed LiveContainer apps, resolves each app's Data/Documents path, and infers mod adapter & NexusMods profile.
 + (NSArray<LCMHGameEntry *> *)scanInstalledGames;
+
+/// Classifies an app entry's adapter, mod target subdirectory, and Workshop bindings from bundle metadata.
++ (void)classifyGameEntry:(LCMHGameEntry *)entry infoPlist:(NSDictionary *)info;
 
 #if TARGET_OS_IPHONE
 /// Loads app icon asynchronously with a small bounded cache (purgeable before game launch).

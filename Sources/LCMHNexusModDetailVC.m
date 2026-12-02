@@ -624,6 +624,7 @@
     } else {
         NSArray<NSDictionary *> *presets = @[
             @{@"id": @4095, @"d": @"monsterhunterrise",   @"n": @"Monster Hunter Rise",       @"m": @3400},
+            @{@"id": @0,    @"d": @"pragmata",            @"n": @"PRAGMATA",                  @"m": @100},
             @{@"id": @2531, @"d": @"monsterhunterworld",  @"n": @"Monster Hunter: World",     @"m": @6700},
             @{@"id": @6993, @"d": @"monsterhunterwilds",  @"n": @"Monster Hunter Wilds",      @"m": @4100},
             @{@"id": @2432, @"d": @"darksoulsremastered", @"n": @"Dark Souls Remastered",     @"m": @900},

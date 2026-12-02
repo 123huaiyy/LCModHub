@@ -17,6 +17,7 @@ typedef NS_ENUM(NSInteger, LCMHArchiveFormat) {
     LCMHArchiveFormatKPKAPak,
     LCMHArchiveFormatSwitchNRO,
     LCMHArchiveFormatCheatText,
+    LCMHArchiveFormatSingleModFile,
     LCMHArchiveFormatDirectory,
 };
 

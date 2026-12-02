@@ -738,9 +738,343 @@ static void TestModManagerEndToEnd(NSURL *tmpDir) {
     printf("  [PASS] LCMHModManager End-to-End (Generic + MHRise + MHGU import/toggle/delete + preview image cache)\n");
 }
 
+static void TestGameClassificationAllPorts(NSURL *tmpDir) {
+    // 1. PRAGMATA Switch 2 (0400C76024710000)
+    LCMHGameEntry *prag = [LCMHGameEntry new];
+    prag.bundleURL = [tmpDir URLByAppendingPathComponent:@"PRAGMATA.app" isDirectory:YES];
+    prag.folderName = @"PRAGMATA.app";
+    prag.bundleId = @"org.nxnative.0400c76024710000";
+    prag.displayName = @"PRAGMATA";
+    [LCMHHostBridge classifyGameEntry:prag infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(prag.defaultAdapter == LCMHModAdapterREEngineNSW2);
+    assert([prag.defaultModSubdir isEqualToString:@"mods/romfs"]);
+    assert([prag.defaultNexusDomain isEqualToString:@"pragmata"]);
+    assert([prag.switchTitleId isEqualToString:@"0400C76024710000"]);
+
+    // 2. RimWorld Port17 iOS 26 host (com.samilry.port17 / Port17Host)
+    LCMHGameEntry *rwPort17 = [LCMHGameEntry new];
+    rwPort17.bundleURL = [tmpDir URLByAppendingPathComponent:@"Port17Host.app" isDirectory:YES];
+    rwPort17.folderName = @"Port17Host.app";
+    rwPort17.bundleId = @"com.samilry.port17";
+    rwPort17.displayName = @"Port17";
+    [LCMHHostBridge classifyGameEntry:rwPort17 infoPlist:@{@"CFBundleExecutable": @"Port17Host"}];
+    assert(rwPort17.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([rwPort17.defaultModSubdir isEqualToString:@"game/Mods"]);
+    assert([rwPort17.defaultNexusDomain isEqualToString:@"rimworld"] && rwPort17.defaultNexusGameId == 424);
+
+    // 3. RimWorld Madeira (com.aai.rimworld.madeira)
+    LCMHGameEntry *rwMad = [LCMHGameEntry new];
+    rwMad.bundleURL = [tmpDir URLByAppendingPathComponent:@"RimWorldMadeira.app" isDirectory:YES];
+    rwMad.folderName = @"RimWorldMadeira.app";
+    rwMad.bundleId = @"com.aai.rimworld.madeira";
+    rwMad.displayName = @"Madeira";
+    [LCMHHostBridge classifyGameEntry:rwMad infoPlist:@{@"CFBundleExecutable": @"Madeira"}];
+    assert(rwMad.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([rwMad.defaultModSubdir isEqualToString:@"RimWorld/mods"]);
+    assert([rwMad.defaultNexusDomain isEqualToString:@"rimworld"]);
+
+    // 4. Slay the Spire 2 Native Godot/StS2Mono (cv.o.sts2.v0114)
+    LCMHGameEntry *stsNative = [LCMHGameEntry new];
+    stsNative.bundleURL = [tmpDir URLByAppendingPathComponent:@"sts2.app" isDirectory:YES];
+    stsNative.folderName = @"sts2.app";
+    stsNative.bundleId = @"cv.o.sts2.v0114";
+    stsNative.displayName = @"杀戮尖塔2 0.114.0";
+    [LCMHHostBridge classifyGameEntry:stsNative infoPlist:@{@"CFBundleExecutable": @"sts2"}];
+    assert(stsNative.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([stsNative.defaultModSubdir isEqualToString:@"mods"]);
+    assert([stsNative.defaultNexusDomain isEqualToString:@"slaythespire2"] && stsNative.defaultNexusGameId == 8916);
+
+    // 5. Slay the Spire 2 Madeira (com.aai.sts2.madeira)
+    LCMHGameEntry *stsMad = [LCMHGameEntry new];
+    stsMad.bundleURL = [tmpDir URLByAppendingPathComponent:@"StS2Madeira.app" isDirectory:YES];
+    stsMad.folderName = @"StS2Madeira.app";
+    stsMad.bundleId = @"com.aai.sts2.madeira";
+    stsMad.displayName = @"Madeira";
+    [LCMHHostBridge classifyGameEntry:stsMad infoPlist:@{@"CFBundleExecutable": @"Madeira"}];
+    assert(stsMad.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([stsMad.defaultModSubdir isEqualToString:@"data/game/mods"]);
+    assert([stsMad.defaultNexusDomain isEqualToString:@"slaythespire2"]);
+
+    // 6. Darkest Dungeon Native ARM64 (org.aai.darkest.ios) & Madeira (com.aai.darkest.madeira)
+    LCMHGameEntry *ddNative = [LCMHGameEntry new];
+    ddNative.bundleURL = [tmpDir URLByAppendingPathComponent:@"Darkest.app" isDirectory:YES];
+    ddNative.folderName = @"Darkest.app";
+    ddNative.bundleId = @"org.aai.darkest.ios";
+    ddNative.displayName = @"Darkest Dungeon";
+    [LCMHHostBridge classifyGameEntry:ddNative infoPlist:@{@"CFBundleExecutable": @"Darkest"}];
+    assert(ddNative.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([ddNative.defaultModSubdir isEqualToString:@"DarkestDungeon/mods"]);
+    assert([ddNative.defaultNexusDomain isEqualToString:@"darkestdungeon"] && ddNative.defaultNexusGameId == 804);
+
+    LCMHGameEntry *ddMad = [LCMHGameEntry new];
+    ddMad.bundleURL = [tmpDir URLByAppendingPathComponent:@"DDMadeira.app" isDirectory:YES];
+    ddMad.folderName = @"DDMadeira.app";
+    ddMad.bundleId = @"com.aai.darkest.madeira";
+    ddMad.displayName = @"Madeira";
+    [LCMHHostBridge classifyGameEntry:ddMad infoPlist:@{@"CFBundleExecutable": @"Madeira"}];
+    assert(ddMad.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([ddMad.defaultModSubdir isEqualToString:@"DarkestDungeon/mods"]);
+
+    // 7. DmIOS Switch 1 ports by Title ID (Fate/Samurai Remnant, Dying Light, Sangokushi 14)
+    LCMHGameEntry *dl = [LCMHGameEntry new];
+    dl.bundleURL = [tmpDir URLByAppendingPathComponent:@"DyingLight.app" isDirectory:YES];
+    dl.folderName = @"DyingLight.app";
+    dl.bundleId = @"org.nxnative.01008c8012920000";
+    dl.displayName = @"消逝的光芒";
+    [LCMHHostBridge classifyGameEntry:dl infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(dl.defaultAdapter == LCMHModAdapterSwitchOverlay);
+    assert([dl.defaultModSubdir isEqualToString:@"mods/romfs"]);
+    assert([dl.defaultNexusDomain isEqualToString:@"dyinglight"] && dl.defaultNexusGameId == 793);
+
+    LCMHGameEntry *fate = [LCMHGameEntry new];
+    fate.bundleURL = [tmpDir URLByAppendingPathComponent:@"Fate.app" isDirectory:YES];
+    fate.folderName = @"Fate.app";
+    fate.bundleId = @"org.nxnative.0100b0701aa78000";
+    fate.displayName = @"Fate/Samurai Remnant";
+    [LCMHHostBridge classifyGameEntry:fate infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(fate.defaultAdapter == LCMHModAdapterSwitchOverlay);
+    assert([fate.defaultModSubdir isEqualToString:@"mods/romfs"]);
+    assert([fate.defaultNexusDomain isEqualToString:@"fatesamurairemnant"]);
+
+    // 8. Compatibility engine check for PRAGMATA (FirstNatives -> yellow, Fluffy outfit -> green Switch 2)
+    LCMHNexusModItem *pragFn = [LCMHNexusModItem new];
+    pragFn.name = @"Diana Cyber Outfit";
+    pragFn.summary = @"Fluffy loose natives/STM outfit";
+    pragFn.gameDomain = @"pragmata";
+    pragFn.requiredModNames = @[@"FirstNatives"];
+    [LCMHNexusClient evaluateCompatibilityForMod:pragFn targetAdapter:LCMHModAdapterREEngineNSW2];
+    assert(pragFn.compatLevel == LCMHCompatNeedsCheck);
+    assert([pragFn.compatBadgeText containsString:@"转PAK绕过"]);
+
+    LCMHNexusModItem *pragOutfit = [LCMHNexusModItem new];
+    pragOutfit.name = @"Diana - Silver Wolf Outfit";
+    pragOutfit.summary = @"Replaces Diana outfit mesh and texture";
+    pragOutfit.gameDomain = @"pragmata";
+    [LCMHNexusClient evaluateCompatibilityForMod:pragOutfit targetAdapter:LCMHModAdapterREEngineNSW2];
+    assert(pragOutfit.compatLevel == LCMHCompatLikelyCompatible);
+    assert([pragOutfit.compatBadgeText containsString:@"Switch2"]);
+
+    printf("  [PASS] Auto-Classification (PRAGMATA NSW2, RimWorld Port17/Madeira, StS2 Native/Madeira, DarkestDungeon Native/Madeira, Switch DmIOS)\n");
+}
+
+static void TestPRAGMATAAndNonSwitchPipelines(NSURL *tmpDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    NSError *err = nil;
+
+    // 1. PRAGMATA Switch 2 end-to-end: natives/stm -> natives/NSW2, skip .dds & Copy, pack patch_004.pak, preserve env.txt + add DM_ROMFS_OVERLAY
+    LCMHGameEntry *pragGame = [LCMHGameEntry new];
+    pragGame.gameKey = [NSString stringWithFormat:@"test_prag_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    pragGame.displayName = @"PRAGMATA";
+    pragGame.switchTitleId = @"0400C76024710000";
+    pragGame.defaultAdapter = LCMHModAdapterREEngineNSW2;
+    pragGame.defaultModSubdir = @"mods/romfs";
+    pragGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"prag_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:pragGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSURL *envURL = [pragGame.documentsURL URLByAppendingPathComponent:@"env.txt"];
+    [@"DM_FPS_TARGET=60\nDM_NVN_FB_SNAP=all\n" writeToURL:envURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    NSMutableData *fakePng = [NSMutableData dataWithLength:1024];
+    ((uint8_t *)fakePng.mutableBytes)[0] = 0x89; ((uint8_t *)fakePng.mutableBytes)[1] = 'P';
+    ((uint8_t *)fakePng.mutableBytes)[2] = 'N';  ((uint8_t *)fakePng.mutableBytes)[3] = 'G';
+    NSData *meshBytes = [@"MESH_251121828_PAYLOAD" dataUsingEncoding:NSUTF8StringEncoding];
+    const uint8_t rawTexMagic[] = {'T','E','X',0, 0xBC,0xA6,0xF7,0x0E, 0,16, 0,16, 1,0, 1,0xD0};
+    NSData *texBytes = [NSData dataWithBytes:rawTexMagic length:sizeof(rawTexMagic)];
+    NSDictionary *pragEntries = @{
+        @"mods/showcase.jpg": fakePng,
+        @"mods/natives/stm/character/ch/ch01/ch0100/00/ch0100_00.mesh.251121828": meshBytes,
+        @"mods/natives/stm/character/GamerJP/Diana.tex.251111100": texBytes,
+        @"mods/natives/stm/character/GamerJP/Diana.dds": [@"RAW_DDS_SKIP" dataUsingEncoding:NSUTF8StringEncoding],
+        @"mods/natives/stm/character/ch/ch01/ch0171/00/ch0171_00.mesh - Copy.251121828": meshBytes,
+    };
+    NSURL *pragZip = [tmpDir URLByAppendingPathComponent:@"prag_silverwolf.zip"];
+    assert([LCMHZipArchive createZipAtURL:pragZip fromEntries:pragEntries error:&err]);
+
+    __block BOOL done = NO;
+    __block LCMHModRecord *rec = nil;
+    __block NSError *impErr = nil;
+    [mgr importModFromURL:pragZip intoGame:pragGame displayName:@"Diana - Silver Wolf" author:@"Gamer JP" version:@"1.0" nexusDomain:@"pragmata" nexusModId:77 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil && rec.enabled);
+
+    NSURL *pragPak = [pragGame.documentsURL URLByAppendingPathComponent:@"mods/romfs/re_chunk_000.pak.patch_004.pak"];
+    assert([fm fileExistsAtPath:pragPak.path]);
+    LCMHKPKAInfo pinfo = LCMHInspectKPKAPakAtURL(pragPak);
+    assert(pinfo.valid && pinfo.totalFiles == 2); // Only mesh + tex, NOT .dds or Copy!
+
+    // Verify KPKA contains natives/NSW2/... hashes!
+    NSData *pakData = [NSData dataWithContentsOfURL:pragPak];
+    uint64_t expectedMeshHash = LCMHREEnginePathHash64(@"natives/NSW2/character/ch/ch01/ch0100/00/ch0100_00.mesh.251121828");
+    uint64_t expectedTexHash = LCMHREEnginePathHash64(@"natives/NSW2/character/GamerJP/Diana.tex.251111100");
+    uint64_t h0 = 0, h1 = 0;
+    memcpy(&h0, (const uint8_t *)pakData.bytes + 16, 8);
+    memcpy(&h1, (const uint8_t *)pakData.bytes + 16 + 48, 8);
+    assert((h0 == expectedMeshHash && h1 == expectedTexHash) || (h0 == expectedTexHash && h1 == expectedMeshHash));
+    assert(h0 < h1); // Sorted ascending
+
+    // Verify env.txt preserved user keys AND added DM_ROMFS_OVERLAY=mods/romfs idempotently
+    NSString *envAfter = [NSString stringWithContentsOfURL:envURL encoding:NSUTF8StringEncoding error:nil];
+    assert([envAfter containsString:@"DM_FPS_TARGET=60"]);
+    assert([envAfter containsString:@"DM_NVN_FB_SNAP=all"]);
+    assert([envAfter containsString:@"DM_ROMFS_OVERLAY=mods/romfs"]);
+    assert(LCMHEnsureDmIOSEnvOverlay(pragGame.documentsURL, @"mods/romfs", nil));
+    NSString *envAfter2 = [NSString stringWithContentsOfURL:envURL encoding:NSUTF8StringEncoding error:nil];
+    assert([envAfter2 isEqualToString:envAfter]); // Strict idempotency!
+
+    // Verify chaining with an existing custom overlay preserves it
+    NSURL *chainDocs = [tmpDir URLByAppendingPathComponent:@"chain_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:chainDocs withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"DM_ROMFS_OVERLAY=user_custom\n" writeToURL:[chainDocs URLByAppendingPathComponent:@"env.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    assert(LCMHEnsureDmIOSEnvOverlay(chainDocs, @"mods/romfs", nil));
+    NSString *chainTxt = [NSString stringWithContentsOfURL:[chainDocs URLByAppendingPathComponent:@"env.txt"] encoding:NSUTF8StringEncoding error:nil];
+    assert([chainTxt containsString:@"DM_ROMFS_OVERLAY=mods/romfs:user_custom"]);
+
+    done = NO;
+    [mgr deleteMod:rec forGame:pragGame completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:pragPak.path]);
+
+    // 2. RimWorld Port17 Per-Mod Subfolder deployment (Documents/game/Mods/<ModFolder>/About/About.xml)
+    LCMHGameEntry *rwGame = [LCMHGameEntry new];
+    rwGame.gameKey = [NSString stringWithFormat:@"test_rw_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    rwGame.displayName = @"Port17";
+    rwGame.defaultAdapter = LCMHModAdapterModSubfolder;
+    rwGame.defaultModSubdir = @"game/Mods";
+    rwGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"rw_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:rwGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSData *aboutXml = [@"<ModMetaData><name>Harmony</name></ModMetaData>" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *dllBytes = [@"MZ_MANAGED_IL" dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *rwEntries1 = @{
+        @"Release-v3/HarmonyMod/About/About.xml": aboutXml,
+        @"Release-v3/HarmonyMod/Assemblies/0Harmony.dll": dllBytes,
+    };
+    NSURL *rwZip1 = [tmpDir URLByAppendingPathComponent:@"harmony_rw.zip"];
+    assert([LCMHZipArchive createZipAtURL:rwZip1 fromEntries:rwEntries1 error:&err]);
+
+    done = NO; rec = nil; impErr = nil;
+    [mgr importModFromURL:rwZip1 intoGame:rwGame displayName:@"Harmony" author:@"pardeike" version:@"3.0" nexusDomain:@"rimworld" nexusModId:1 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil);
+    NSURL *rwDeployedAbout = [rwGame.documentsURL URLByAppendingPathComponent:@"game/Mods/HarmonyMod/About/About.xml"];
+    NSURL *rwWrongFlatAbout = [rwGame.documentsURL URLByAppendingPathComponent:@"game/Mods/About/About.xml"];
+    assert([fm fileExistsAtPath:rwDeployedAbout.path]);
+    assert(![fm fileExistsAtPath:rwWrongFlatAbout.path]);
+
+    // Import second RimWorld mod whose About/About.xml is right at archive root -> must auto-wrap in its own subfolder!
+    NSDictionary *rwEntries2 = @{@"About/About.xml": aboutXml};
+    NSURL *rwZip2 = [tmpDir URLByAppendingPathComponent:@"colonist_mod.zip"];
+    assert([LCMHZipArchive createZipAtURL:rwZip2 fromEntries:rwEntries2 error:&err]);
+    __block LCMHModRecord *rec2 = nil;
+    done = NO; impErr = nil;
+    [mgr importModFromURL:rwZip2 intoGame:rwGame displayName:@"ColonistHUD" author:@"A" version:@"1.0" nexusDomain:@"rimworld" nexusModId:2 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec2 = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec2 != nil && impErr == nil);
+    NSURL *rw2About = [rwGame.documentsURL URLByAppendingPathComponent:@"game/Mods/ColonistHUD/About/About.xml"];
+    assert([fm fileExistsAtPath:rw2About.path]);
+
+    // Disable Mod 1 -> HarmonyMod/ directory completely pruned, ColonistHUD untouched!
+    done = NO;
+    [mgr setMod:rec enabled:NO forGame:rwGame completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:[rwGame.documentsURL URLByAppendingPathComponent:@"game/Mods/HarmonyMod"].path]);
+    assert([fm fileExistsAtPath:rw2About.path]);
+
+    done = NO; [mgr deleteMod:rec forGame:rwGame completion:^(BOOL ok, NSString *m) { done = YES; }]; SpinUntilDone(&done, 10.0);
+    done = NO; [mgr deleteMod:rec2 forGame:rwGame completion:^(BOOL ok, NSString *m) { done = YES; }]; SpinUntilDone(&done, 10.0);
+
+    // 3. Slay the Spire 2 Native (Documents/mods/<ModFolder>/ + protect .sts2compat_cache & steam-workshop-*) + single .pck import!
+    LCMHGameEntry *stsGame = [LCMHGameEntry new];
+    stsGame.gameKey = [NSString stringWithFormat:@"test_sts2_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    stsGame.displayName = @"杀戮尖塔2 0.114.0";
+    stsGame.defaultAdapter = LCMHModAdapterModSubfolder;
+    stsGame.defaultModSubdir = @"mods";
+    stsGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"sts2_docs" isDirectory:YES];
+    NSURL *stsCacheFile = [stsGame.documentsURL URLByAppendingPathComponent:@"mods/.sts2compat_cache/cached.bin"];
+    [fm createDirectoryAtURL:stsCacheFile.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"KEEP" writeToURL:stsCacheFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    NSURL *pckFile = [tmpDir URLByAppendingPathComponent:@"CustomCardPack.pck"];
+    [@"GDPC_TEST_PCK_PAYLOAD" writeToURL:pckFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    assert(LCMHDetectArchiveFormatAtURL(pckFile) == LCMHArchiveFormatSingleModFile);
+
+    done = NO; rec = nil; impErr = nil;
+    [mgr importModFromURL:pckFile intoGame:stsGame displayName:@"CustomCardPack" author:@"StS" version:@"1.0" nexusDomain:@"slaythespire2" nexusModId:5 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil);
+    NSURL *deployedPck = [stsGame.documentsURL URLByAppendingPathComponent:@"mods/CustomCardPack/CustomCardPack.pck"];
+    assert([fm fileExistsAtPath:deployedPck.path]);
+
+    done = NO; [mgr deleteMod:rec forGame:stsGame completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:deployedPck.path]);
+    assert([fm fileExistsAtPath:stsCacheFile.path]); // Sibling .sts2compat_cache untouched!
+
+    // 4. Darkest Dungeon Native (Documents/DarkestDungeon/mods/<ModFolder>/project.xml)
+    LCMHGameEntry *ddGame = [LCMHGameEntry new];
+    ddGame.gameKey = [NSString stringWithFormat:@"test_dd_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    ddGame.displayName = @"Darkest Dungeon";
+    ddGame.defaultAdapter = LCMHModAdapterModSubfolder;
+    ddGame.defaultModSubdir = @"DarkestDungeon/mods";
+    ddGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"dd_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:ddGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSDictionary *ddEntries = @{
+        @"HeroWrapper/SilverKnight/project.xml": [@"<project><Title>Silver Knight</Title></project>" dataUsingEncoding:NSUTF8StringEncoding],
+        @"HeroWrapper/SilverKnight/heroes/sk.info.darkest": [@"hero_data" dataUsingEncoding:NSUTF8StringEncoding],
+    };
+    NSURL *ddZip = [tmpDir URLByAppendingPathComponent:@"dd_hero.zip"];
+    assert([LCMHZipArchive createZipAtURL:ddZip fromEntries:ddEntries error:&err]);
+
+    done = NO; rec = nil; impErr = nil;
+    [mgr importModFromURL:ddZip intoGame:ddGame displayName:@"Silver Knight" author:@"DD" version:@"1.0" nexusDomain:@"darkestdungeon" nexusModId:12 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil);
+    assert([fm fileExistsAtPath:[ddGame.documentsURL URLByAppendingPathComponent:@"DarkestDungeon/mods/SilverKnight/project.xml"].path]);
+    done = NO; [mgr deleteMod:rec forGame:ddGame completion:^(BOOL ok, NSString *m) { done = YES; }]; SpinUntilDone(&done, 10.0);
+
+    // 5. DmIOS Switch Overlay (Atmosphere romfs/ unwrap + auto env.txt)
+    LCMHGameEntry *swGame = [LCMHGameEntry new];
+    swGame.gameKey = [NSString stringWithFormat:@"test_sw_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    swGame.displayName = @"Dying Light";
+    swGame.defaultAdapter = LCMHModAdapterSwitchOverlay;
+    swGame.defaultModSubdir = @"mods/romfs";
+    swGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"sw_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:swGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSDictionary *swEntries = @{
+        @"atmosphere/contents/01008C8012920000/romfs/DW/Data3.pak": [@"SWITCH_OVERLAY_DATA" dataUsingEncoding:NSUTF8StringEncoding],
+    };
+    NSURL *swZip = [tmpDir URLByAppendingPathComponent:@"dl_switch.zip"];
+    assert([LCMHZipArchive createZipAtURL:swZip fromEntries:swEntries error:&err]);
+
+    done = NO; rec = nil; impErr = nil;
+    [mgr importModFromURL:swZip intoGame:swGame displayName:@"DL Texture Pack" author:@"SW" version:@"1.0" nexusDomain:@"dyinglight" nexusModId:88 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil);
+    assert([fm fileExistsAtPath:[swGame.documentsURL URLByAppendingPathComponent:@"mods/romfs/DW/Data3.pak"].path]);
+    NSString *swEnv = [NSString stringWithContentsOfURL:[swGame.documentsURL URLByAppendingPathComponent:@"env.txt"] encoding:NSUTF8StringEncoding error:nil];
+    assert([swEnv containsString:@"DM_ROMFS_OVERLAY=mods/romfs"]);
+    done = NO; [mgr deleteMod:rec forGame:swGame completion:^(BOOL ok, NSString *m) { done = YES; }]; SpinUntilDone(&done, 10.0);
+
+    printf("  [PASS] PRAGMATA NSW2 PAK+env.txt, RimWorld Port17, StS2 .pck, DarkestDungeon, & DmIOS Switch Overlay End-to-End\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.2.2 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.3.0 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -750,6 +1084,8 @@ int main(int argc, const char * argv[]) {
         TestCompatibilityEngine();
         TestMultiStreamDownloader(tmpDir);
         TestModManagerEndToEnd(tmpDir);
+        TestGameClassificationAllPorts(tmpDir);
+        TestPRAGMATAAndNonSwitchPipelines(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -759,7 +1095,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.2.2 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.3.0 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

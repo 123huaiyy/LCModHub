@@ -63,13 +63,30 @@ FOUNDATION_EXPORT BOOL LCMHBuildMergedKPKAPakFromRoots(NSArray<NSURL *> *rootDir
                                                        NSUInteger * _Nullable packedFileCountOut,
                                                        NSError **error);
 
+typedef NS_ENUM(NSInteger, LCMHREEngineTargetPlatform) {
+    LCMHREEngineTargetNSW = 0,   // Switch 1 (MHRise: natives/NSW/ + .tex.28 Tegra swizzle)
+    LCMHREEngineTargetNSW2 = 1,  // Switch 2 (PRAGMATA: natives/NSW2/ + .tex.251111100 passthrough)
+};
+
+/// Inspects an extracted RE Engine mod tree (PC or Switch/Switch 2), converts natives/STM/ -> natives/NSW/ or natives/NSW2/,
+/// runs .tex.28 swizzling on Switch 1 targets, filters incompatible scripts & stray source backups, and stages to stagedOutputDir.
+FOUNDATION_EXPORT LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageREEngineModTree(NSURL *extractedSourceDir,
+                                                                                            NSURL *stagedOutputDir,
+                                                                                            LCMHREEngineTargetPlatform targetPlatform,
+                                                                                            NSError **error);
+
 /// Inspects an extracted MHRise mod tree (PC or Switch), converts PC natives/STM/ -> natives/NSW/ + .tex.28 swizzling,
 /// detects Switch .pak / cheat .txt / incompatible REFramework Lua/DLL scripts, and writes normalized output to stagedDir.
 FOUNDATION_EXPORT LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *extractedSourceDir,
                                                                                           NSURL *stagedOutputDir,
                                                                                           NSError **error);
 
-/// Scans a game's Documents / romfs / mods directories to suggest the next non-colliding RE Engine patch index (e.g. 2 -> patch_002.pak).
+/// Scans a game's Documents / romfs / mods / mods/romfs directories to suggest the next non-colliding RE Engine patch index.
+FOUNDATION_EXPORT NSInteger LCMHDetectSuggestedREEnginePatchIndex(NSURL *gameDocumentsURL,
+                                                                  NSSet<NSString *> * _Nullable managedPakNames,
+                                                                  NSInteger minBasePatchIndex);
+
+/// Scans a game's Documents / romfs / mods directories to suggest the next non-colliding MHRise patch index (e.g. 2 -> patch_002.pak).
 FOUNDATION_EXPORT NSInteger LCMHDetectSuggestedMHRisePatchIndex(NSURL *gameDocumentsURL,
                                                                 NSSet<NSString *> * _Nullable managedPakNames);
 

@@ -126,14 +126,28 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
             titleId = LCMHSafeStr(launcherJson[@"game"][@"title_id"]) ?: LCMHSafeStr(launcherJson[@"game"][@"id"]);
         }
     }
+    // Fallback: parse 16-hex Switch/Switch 2 Title ID from bundleId like org.nxnative.0400c76024710000
+    if (titleId.length == 0 && bid.length >= 16) {
+        NSRegularExpression *tidRx = [NSRegularExpression regularExpressionWithPattern:@"(?:^|\\.)([0-9a-f]{16})(?:$|\\.)" options:0 error:nil];
+        NSTextCheckingResult *tm = [tidRx firstMatchInString:bid options:0 range:NSMakeRange(0, bid.length)];
+        if (tm && tm.numberOfRanges > 1) {
+            titleId = [bid substringWithRange:[tm rangeAtIndex:1]].uppercaseString;
+            isNxNative = YES;
+        }
+    }
+    NSString *tidUpper = titleId.uppercaseString;
     // Also inspect dm/cheats/D2FD97779381FB9A.txt (MHRise 16.0.2 signature)
     BOOL hasRiseCheatSig = [fm fileExistsAtPath:[entry.bundleURL URLByAppendingPathComponent:@"dm/cheats/D2FD97779381FB9A.txt"].path];
-    entry.switchTitleId = titleId;
+    entry.switchTitleId = tidUpper.length ? tidUpper : nil;
 
-    // 1. Monster Hunter Rise (nxnative / RE Engine)
+    BOOL isMadeira = [execName isEqualToString:@"madeira"] ||
+                     [bid containsString:@".madeira"] ||
+                     [fm fileExistsAtPath:[entry.bundleURL URLByAppendingPathComponent:@"prefix-template.tar.gz"].path];
+
+    // 1. Monster Hunter Rise (nxnative / Switch 1 RE Engine)
     if (hasRiseCheatSig ||
-        [titleId.uppercaseString isEqualToString:@"0100559011740000"] ||
-        [titleId.uppercaseString isEqualToString:@"0100B04011742000"] ||
+        [tidUpper isEqualToString:@"0100559011740000"] ||
+        [tidUpper isEqualToString:@"0100B04011742000"] ||
         [combined containsString:@"monsterhunterrise"] ||
         [combined containsString:@"monster hunter rise"] ||
         [combined containsString:@"mhrise"] ||
@@ -150,7 +164,20 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         return;
     }
 
-    // 2. Monster Hunter Generations Ultimate (MHGURecomp)
+    // 2. PRAGMATA (nxnative / Switch 2 Ounce RE Engine -> natives/NSW2 + KPKA patch_004+ + auto env.txt overlay)
+    if ([tidUpper isEqualToString:@"0400C76024710000"] ||
+        [combined containsString:@"pragmata"]) {
+        entry.defaultAdapter = LCMHModAdapterREEngineNSW2;
+        entry.defaultNexusDomain = @"pragmata";
+        entry.defaultNexusGameName = @"PRAGMATA";
+        entry.defaultNexusGameId = 0;
+        entry.defaultGameBananaGameId = 0;
+        entry.defaultModSubdir = @"mods/romfs";
+        entry.engineBadge = @"PRAGMATA · PC转NSW2 + 自动挂载";
+        return;
+    }
+
+    // 3. Monster Hunter Generations Ultimate (MHGURecomp)
     if ([execName containsString:@"mhgu"] ||
         [combined containsString:@"mhgurecomp"] ||
         [combined containsString:@"mhgu"] ||
@@ -168,7 +195,65 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         return;
     }
 
-    // 3. Known multiplatform / Switch / PC-port titles (auto-matched to verified NexusMods & GameBanana IDs)
+    // 4. Verified Non-Switch Native / Port17 / Madeira Games (Per-Mod Subfolder deployment!)
+    // 4a. RimWorld (Port17 iOS26 host: com.samilry.port17 / Port17Host -> Documents/game/Mods; Madeira -> Documents/RimWorld/mods)
+    BOOL isPort17 = [bid containsString:@"port17"] || [execName containsString:@"port17"] || [disp isEqualToString:@"port17"];
+    if (isPort17 || [combined containsString:@"rimworld"] || [combined containsString:@"边缘世界"]) {
+        entry.defaultAdapter = LCMHModAdapterModSubfolder;
+        entry.defaultNexusDomain = @"rimworld";
+        entry.defaultNexusGameName = @"Rimworld";
+        entry.defaultNexusGameId = 424;
+        if (isPort17) {
+            entry.defaultModSubdir = @"game/Mods";
+            entry.engineBadge = @"边缘世界 (Port17) · 独立子目录";
+        } else if (isMadeira) {
+            entry.defaultModSubdir = @"RimWorld/mods";
+            entry.engineBadge = @"边缘世界 (Madeira) · 独立子目录";
+        } else {
+            entry.defaultModSubdir = @"Mods";
+            entry.engineBadge = @"边缘世界 · 独立子目录";
+        }
+        return;
+    }
+
+    // 4b. Slay the Spire 2 (Native Godot/StS2Mono: cv.o.sts2.* -> Documents/mods; Madeira: com.aai.sts2.madeira -> Documents/data/game/mods)
+    if ([bid containsString:@"sts2"] ||
+        [combined containsString:@"slaythespire2"] ||
+        [combined containsString:@"slay the spire 2"] ||
+        [combined containsString:@"slay the spire ii"] ||
+        [combined containsString:@"sts2"] ||
+        [combined containsString:@"杀戮尖塔2"] ||
+        [combined containsString:@"杀戮尖塔 2"]) {
+        entry.defaultAdapter = LCMHModAdapterModSubfolder;
+        entry.defaultNexusDomain = @"slaythespire2";
+        entry.defaultNexusGameName = @"Slay The Spire II";
+        entry.defaultNexusGameId = 8916;
+        if (isMadeira) {
+            entry.defaultModSubdir = @"data/game/mods";
+            entry.engineBadge = @"杀戮尖塔2 (Madeira) · 独立子目录";
+        } else {
+            entry.defaultModSubdir = @"mods";
+            entry.engineBadge = @"杀戮尖塔2 (Godot/C#) · 独立子目录";
+        }
+        return;
+    }
+
+    // 4c. Darkest Dungeon (Native ARM64 org.aai.darkest.ios & Madeira com.aai.darkest.madeira -> Documents/DarkestDungeon/mods)
+    if ([bid containsString:@"darkest"] || [combined containsString:@"darkest"] || [combined containsString:@"暗黑地牢"]) {
+        entry.defaultAdapter = LCMHModAdapterModSubfolder;
+        entry.defaultNexusDomain = @"darkestdungeon";
+        entry.defaultNexusGameName = @"Darkest Dungeon";
+        entry.defaultNexusGameId = 804;
+        BOOL useDDGameRoot = isMadeira ||
+                             [bid containsString:@"aai.darkest"] ||
+                             [execName isEqualToString:@"darkest"] ||
+                             (entry.documentsURL && [fm fileExistsAtPath:[entry.documentsURL URLByAppendingPathComponent:@"DarkestDungeon"].path]);
+        entry.defaultModSubdir = useDDGameRoot ? @"DarkestDungeon/mods" : @"mods";
+        entry.engineBadge = isMadeira ? @"暗黑地牢 (Madeira) · 独立子目录" : @"暗黑地牢 (原生) · 独立子目录";
+        return;
+    }
+
+    // 5. Known multiplatform / Switch / PC-port titles (auto-matched by name or Switch Title ID)
     typedef struct {
         const char *needle;
         const char *domain;
@@ -176,64 +261,76 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         NSInteger gameId;
         NSInteger gbGameId;
         const char *subdir;
+        BOOL prefersSubfolder;
     } LCMHKnownGameRule;
 
     static const LCMHKnownGameRule kRules[] = {
-        {"darksouls",       "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
-        {"dark souls",      "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
-        {"黑暗之魂",         "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods"},
-        {"dyinglight",      "dyinglight",          "Dying Light",            793,     0, "mods"},
-        {"dying light",     "dyinglight",          "Dying Light",            793,     0, "mods"},
-        {"消逝的光芒",       "dyinglight",          "Dying Light",            793,     0, "mods"},
-        {"darkest",         "darkestdungeon",      "Darkest Dungeon",        804,     0, "mods"},
-        {"暗黑地牢",         "darkestdungeon",      "Darkest Dungeon",        804,     0, "mods"},
-        {"rimworld",        "rimworld",            "Rimworld",               424,     0, "Mods"},
-        {"边缘世界",         "rimworld",            "Rimworld",               424,     0, "Mods"},
-        {"slaythespire2",   "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
-        {"slay the spire 2","slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
-        {"slay the spire ii","slaythespire2",      "Slay The Spire II",     8916,     0, "mods"},
-        {"sts2",            "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
-        {"杀戮尖塔2",        "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
-        {"杀戮尖塔 2",       "slaythespire2",       "Slay The Spire II",     8916,     0, "mods"},
-        {"slaythespire",    "slaythespire",        "Slay the Spire",        2342,  7526, "mods"},
-        {"杀戮尖塔",         "slaythespire",        "Slay the Spire",        2342,  7526, "mods"},
-        {"nier",            "nierautomata",        "NieR: Automata",        1950,     0, "mods"},
-        {"尼尔",             "nierautomata",        "NieR: Automata",        1950,     0, "mods"},
-        {"hogwarts",        "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods"},
-        {"霍格沃茨",         "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods"},
-        {"stardew",         "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods"},
-        {"星露谷",           "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods"},
-        {"hollowknight",    "hollowknight",        "Hollow Knight",         2490,  6136, "mods"},
-        {"hollow knight",   "hollowknight",        "Hollow Knight",         2490,  6136, "mods"},
-        {"空洞骑士",         "hollowknight",        "Hollow Knight",         2490,  6136, "mods"},
-        {"skyrim",          "skyrimspecialedition","Skyrim Special Edition",1704,     0, "mods"},
-        {"witcher",         "witcher3",            "The Witcher 3",          952,     0, "mods"},
-        {"cyberpunk",       "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, "mods"},
-        {"persona5",        "persona5royal",       "Persona 5 Royal",       4945, 16951, "mods"},
-        {"fighterz",        "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods"},
-        {"龙珠",             "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods"},
-        {"ryza",            "atelierryza",         "Atelier Ryza",          3120,     0, "mods"},
-        {"莱莎",             "atelierryza",         "Atelier Ryza",          3120,     0, "mods"},
-        {"pragmata",        "pragmata",            "PRAGMATA",                 0,     0, "mods"},
+        {"01004ab00a260000", "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
+        {"darksouls",        "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
+        {"dark souls",       "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
+        {"黑暗之魂",          "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
+        {"01008c8012920000", "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
+        {"dyinglight",       "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
+        {"dying light",      "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
+        {"消逝的光芒",        "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
+        {"0100b8e016f76000", "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
+        {"nier",             "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
+        {"尼尔",              "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
+        {"0100f7e00c70e000", "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
+        {"hogwarts",         "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
+        {"霍格沃茨",          "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
+        {"0100a250097f0000", "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
+        {"fighterz",         "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
+        {"龙珠",              "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
+        {"01003b7023a12000", "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
+        {"01005e9023a14000", "atelierryza2",        "Atelier Ryza 2",           0,     0, "mods/romfs", NO},
+        {"0100729023a18000", "atelierryza3",        "Atelier Ryza 3",           0,     0, "mods/romfs", NO},
+        {"ryza",             "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
+        {"莱莎",              "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
+        {"0100b0701aa78000", "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
+        {"samurai remnant",  "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
+        {"盈月之仪",          "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
+        {"0100cd4012dca000", "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
+        {"sangokushi14",     "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
+        {"三国志14",          "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
+        {"slaythespire",     "slaythespire",        "Slay the Spire",        2342,  7526, "mods",       YES},
+        {"杀戮尖塔",          "slaythespire",        "Slay the Spire",        2342,  7526, "mods",       YES},
+        {"stardew",          "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods",       YES},
+        {"星露谷",            "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods",       YES},
+        {"hollowknight",     "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
+        {"hollow knight",    "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
+        {"空洞骑士",          "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
+        {"balatro",          "balatro",             "Balatro",               6193,     0, "Mods",       YES},
+        {"skyrim",           "skyrimspecialedition","Skyrim Special Edition",1704,     0, "mods",       YES},
+        {"witcher",          "witcher3",            "The Witcher 3",          952,     0, "mods",       YES},
+        {"cyberpunk",        "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, "mods",       NO},
+        {"persona5",         "persona5royal",       "Persona 5 Royal",       4945, 16951, "mods/romfs", NO},
     };
 
+    NSString *matchHaystack = tidUpper.length ? [NSString stringWithFormat:@"%@ %@", combined, tidUpper.lowercaseString] : combined;
+    BOOL matchedPrefersSubfolder = NO;
     for (size_t i = 0; i < sizeof(kRules) / sizeof(kRules[0]); i++) {
         NSString *needle = [NSString stringWithUTF8String:kRules[i].needle];
-        if ([combined containsString:needle]) {
+        if ([matchHaystack containsString:needle]) {
             entry.defaultNexusDomain = [NSString stringWithUTF8String:kRules[i].domain];
             entry.defaultNexusGameName = [NSString stringWithUTF8String:kRules[i].gameName];
             entry.defaultNexusGameId = kRules[i].gameId;
             entry.defaultGameBananaGameId = kRules[i].gbGameId;
             if (kRules[i].gbGameId > 0) entry.defaultGameBananaGameName = entry.defaultNexusGameName;
             entry.defaultModSubdir = [NSString stringWithUTF8String:kRules[i].subdir];
+            matchedPrefersSubfolder = kRules[i].prefersSubfolder;
             break;
         }
     }
 
     if (isNxNative) {
         entry.defaultAdapter = LCMHModAdapterSwitchOverlay;
+        entry.defaultModSubdir = @"mods/romfs";
+        entry.engineBadge = @"DmIOS Switch · 自动 RomFS 覆盖";
+    } else if (isMadeira || matchedPrefersSubfolder) {
+        entry.defaultAdapter = LCMHModAdapterModSubfolder;
         if (entry.defaultModSubdir.length == 0) entry.defaultModSubdir = @"mods";
-        entry.engineBadge = @"nxnative · Switch 覆盖";
+        entry.engineBadge = isMadeira ? @"Madeira PC 移植 · 独立子目录" : @"PC/原生移植 · 独立子目录";
     } else {
         entry.defaultAdapter = LCMHModAdapterGenericFolder;
         if (entry.defaultModSubdir.length == 0) entry.defaultModSubdir = @"mods";
@@ -328,16 +425,18 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         }
     }
 
-    // Sort: MHRise / MHGU / Nexus-matched games first, then alphabetical
+    // Sort: Dedicated RE Engine / MHGU / Verified non-Switch ports first, then Switch overlay & generic
     [games sortUsingComparator:^NSComparisonResult(LCMHGameEntry *a, LCMHGameEntry *b) {
-        NSInteger pa = (a.defaultAdapter == LCMHModAdapterMHRise) ? 0 :
+        NSInteger pa = (a.defaultAdapter == LCMHModAdapterMHRise || a.defaultAdapter == LCMHModAdapterREEngineNSW2) ? 0 :
                        (a.defaultAdapter == LCMHModAdapterMHGU) ? 1 :
-                       (a.defaultNexusDomain.length > 0) ? 2 :
-                       (a.defaultAdapter == LCMHModAdapterSwitchOverlay) ? 3 : 4;
-        NSInteger pb = (b.defaultAdapter == LCMHModAdapterMHRise) ? 0 :
+                       (a.defaultAdapter == LCMHModAdapterModSubfolder) ? 2 :
+                       (a.defaultNexusDomain.length > 0) ? 3 :
+                       (a.defaultAdapter == LCMHModAdapterSwitchOverlay) ? 4 : 5;
+        NSInteger pb = (b.defaultAdapter == LCMHModAdapterMHRise || b.defaultAdapter == LCMHModAdapterREEngineNSW2) ? 0 :
                        (b.defaultAdapter == LCMHModAdapterMHGU) ? 1 :
-                       (b.defaultNexusDomain.length > 0) ? 2 :
-                       (b.defaultAdapter == LCMHModAdapterSwitchOverlay) ? 3 : 4;
+                       (b.defaultAdapter == LCMHModAdapterModSubfolder) ? 2 :
+                       (b.defaultNexusDomain.length > 0) ? 3 :
+                       (b.defaultAdapter == LCMHModAdapterSwitchOverlay) ? 4 : 5;
         if (pa != pb) return pa < pb ? NSOrderedAscending : NSOrderedDescending;
         return [a.displayName localizedStandardCompare:b.displayName];
     }];

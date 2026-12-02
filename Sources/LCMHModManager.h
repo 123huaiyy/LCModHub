@@ -119,10 +119,16 @@ NS_ASSUME_NONNULL_BEGIN
           forGame:(LCMHGameEntry *)game
        completion:(void (^)(BOOL success, NSString * _Nullable message))completion;
 
-/// Rebuilds the unified MHRise KPKA patch .pak + merged cheats for the given game.
+/// Rebuilds the unified RE Engine KPKA patch .pak (MHRise Switch 1 or PRAGMATA Switch 2) + merged cheats for the given game.
 - (void)rebuildMHRiseDeploymentForGame:(LCMHGameEntry *)game
                             completion:(void (^)(BOOL success, NSString * _Nullable message))completion;
 
 @end
+
+/// Ensures Documents/env.txt has DM_ROMFS_OVERLAY pointing to overlaySubdir (e.g. "mods/romfs")
+/// while preserving all existing user environment variables and comments.
+FOUNDATION_EXPORT BOOL LCMHEnsureDmIOSEnvOverlay(NSURL *documentsURL,
+                                                 NSString *overlaySubdir,
+                                                 NSError **error);
 
 NS_ASSUME_NONNULL_END

@@ -278,7 +278,7 @@ static void * const kLCMHWorkQueueSpecificKey = (void *)&kLCMHWorkQueueSpecificK
 
 - (LCMHModAdapterType)effectiveAdapterForGame:(LCMHGameEntry *)game {
     LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
-    if (ov.adapterOverride >= 0 && ov.adapterOverride <= LCMHModAdapterSwitchOverlay) {
+    if (ov.adapterOverride >= 0 && ov.adapterOverride <= LCMHModAdapterModSubfolder) {
         return (LCMHModAdapterType)ov.adapterOverride;
     }
     return game.defaultAdapter;
@@ -513,12 +513,203 @@ static NSURL *LCMHUnwrapSingleWrapperDirectoryIfNeeded(NSURL *dirURL) {
     [only getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
     if (!isDir.boolValue) return dirURL;
 
-    // Don't unwrap structural directories like natives/, romfs/, exefs/, cheats/, atmosphere/
+    // Don't unwrap structural directories like natives/, romfs/, exefs/, cheats/, atmosphere/, About/
     NSString *low = only.lastPathComponent.lowercaseString;
-    if ([@[@"natives", @"romfs", @"exefs", @"cheats", @"atmosphere", @"contents", @"mods", @"plugins", @"nativenx"] containsObject:low]) {
+    if ([@[@"natives", @"romfs", @"exefs", @"cheats", @"atmosphere", @"contents", @"mods", @"plugins", @"nativenx", @"about"] containsObject:low]) {
         return dirURL;
     }
     return only;
+}
+
+static BOOL LCMHDirectoryHasFileCaseInsensitive(NSURL *dirURL, NSString *fileName) {
+    NSArray<NSURL *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:dirURL
+                                                          includingPropertiesForKeys:@[NSURLIsRegularFileKey]
+                                                                             options:0
+                                                                               error:nil];
+    NSString *want = fileName.lowercaseString;
+    for (NSURL *u in items) {
+        if ([u.lastPathComponent.lowercaseString isEqualToString:want]) {
+            NSNumber *isReg = nil;
+            [u getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
+            if (isReg.boolValue) return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL LCMHDirectoryIsCanonicalModRoot(NSURL *dirURL) {
+    // 1. Darkest Dungeon (project.xml), Slay the Spire 2 (mod_manifest.json), Stardew Valley (manifest.json)
+    if (LCMHDirectoryHasFileCaseInsensitive(dirURL, @"project.xml") ||
+        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"mod_manifest.json") ||
+        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"manifest.json")) {
+        return YES;
+    }
+    // 2. RimWorld (About/About.xml)
+    NSArray<NSURL *> *items = [NSFileManager.defaultManager contentsOfDirectoryAtURL:dirURL
+                                                          includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                                             options:0
+                                                                               error:nil];
+    for (NSURL *u in items) {
+        if ([u.lastPathComponent.lowercaseString isEqualToString:@"about"]) {
+            NSNumber *isDir = nil;
+            [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+            if (isDir.boolValue && LCMHDirectoryHasFileCaseInsensitive(u, @"About.xml")) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static NSArray<NSURL *> *LCMHFindPerModRootsInDirectory(NSURL *extractedDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (LCMHDirectoryIsCanonicalModRoot(extractedDir)) {
+        return @[extractedDir];
+    }
+
+    NSMutableArray<NSURL *> *candidates = [NSMutableArray array];
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:extractedDir
+                                  includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                     options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                errorHandler:nil];
+    for (NSURL *u in en) {
+        NSNumber *isDir = nil;
+        [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+        if (!isDir.boolValue) continue;
+        NSString *nameLow = u.lastPathComponent.lowercaseString;
+        if ([nameLow isEqualToString:@"__macosx"]) {
+            [en skipDescendants];
+            continue;
+        }
+        if (LCMHDirectoryIsCanonicalModRoot(u)) {
+            [candidates addObject:u];
+            [en skipDescendants]; // Don't recurse inside an already-matched mod root
+        }
+    }
+    return candidates;
+}
+
+static NSURL * _Nullable LCMHFindSwitchRomFSRoot(NSURL *extractedDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *basePath = LCMHCanonicalExistingPath(extractedDir);
+    NSString *basePrefix = [basePath hasSuffix:@"/"] ? basePath : [basePath stringByAppendingString:@"/"];
+
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:extractedDir
+                                  includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                     options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                errorHandler:nil];
+    NSURL *bestRomfs = nil;
+    NSUInteger bestDepth = NSUIntegerMax;
+    for (NSURL *u in en) {
+        NSNumber *isDir = nil;
+        [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+        if (!isDir.boolValue) continue;
+        NSString *nameLow = u.lastPathComponent.lowercaseString;
+        if ([nameLow isEqualToString:@"__macosx"]) {
+            [en skipDescendants];
+            continue;
+        }
+        if ([nameLow isEqualToString:@"romfs"]) {
+            NSString *full = LCMHCanonicalExistingPath(u);
+            NSString *rel = [full hasPrefix:basePrefix] ? [full substringFromIndex:basePrefix.length] : u.lastPathComponent;
+            NSUInteger depth = [[rel componentsSeparatedByString:@"/"] count];
+            if (depth <= 5 && depth < bestDepth) {
+                NSArray *children = [fm contentsOfDirectoryAtURL:u includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+                if (children.count > 0) {
+                    bestDepth = depth;
+                    bestRomfs = u;
+                }
+            }
+            [en skipDescendants];
+        }
+    }
+    return bestRomfs;
+}
+
+static void LCMHPruneEmptyDirectoriesUpTo(NSURL *dirURL, NSURL *stopRootURL) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *stopCanon = LCMHCanonicalExistingPath(stopRootURL);
+    NSURL *cur = dirURL;
+    for (NSUInteger guard = 0; guard < 16; guard++) {
+        if (!cur) break;
+        NSString *curCanon = LCMHCanonicalExistingPath(cur);
+        if (curCanon.length == 0 || [curCanon isEqualToString:stopCanon]) break;
+        if (![curCanon hasPrefix:[stopCanon stringByAppendingString:@"/"]]) break;
+        NSArray *contents = [fm contentsOfDirectoryAtURL:cur includingPropertiesForKeys:nil options:0 error:nil];
+        if (contents.count > 0) break;
+        if (![fm removeItemAtURL:cur error:nil]) break;
+        cur = cur.URLByDeletingLastPathComponent;
+    }
+}
+
+BOOL LCMHEnsureDmIOSEnvOverlay(NSURL *documentsURL, NSString *overlaySubdir, NSError **error) {
+    if (!documentsURL || overlaySubdir.length == 0) return NO;
+    NSString *cleanSubdir = LCMHNormalizeSafeRelativePath(overlaySubdir);
+    if (cleanSubdir.length == 0) return NO;
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtURL:documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *envURL = [documentsURL URLByAppendingPathComponent:@"env.txt"];
+
+    NSString *existing = @"";
+    if ([fm fileExistsAtPath:envURL.path]) {
+        existing = [NSString stringWithContentsOfURL:envURL encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    }
+
+    NSString *normalized = [existing stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    NSArray<NSString *> *rawLines = normalized.length > 0 ? [normalized componentsSeparatedByString:@"\n"] : @[];
+    NSMutableArray<NSString *> *outLines = [NSMutableArray arrayWithCapacity:rawLines.count + 2];
+
+    BOOL foundKey = NO;
+    BOOL changed = NO;
+
+    for (NSUInteger i = 0; i < rawLines.count; i++) {
+        NSString *line = rawLines[i];
+        // Avoid trailing empty element duplication
+        if (i == rawLines.count - 1 && line.length == 0) continue;
+
+        NSString *trim = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (![trim hasPrefix:@"#"]) {
+            NSRange eq = [trim rangeOfString:@"="];
+            if (eq.location != NSNotFound) {
+                NSString *key = [[trim substringToIndex:eq.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                if ([key isEqualToString:@"DM_ROMFS_OVERLAY"]) {
+                    foundKey = YES;
+                    NSString *val = [[trim substringFromIndex:eq.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                    NSArray<NSString *> *parts = val.length > 0 ? [val componentsSeparatedByString:@":"] : @[];
+                    BOOL alreadyPresent = NO;
+                    for (NSString *p in parts) {
+                        NSString *np = LCMHNormalizeSafeRelativePath(p) ?: p;
+                        if ([np isEqualToString:cleanSubdir]) {
+                            alreadyPresent = YES;
+                            break;
+                        }
+                    }
+                    if (alreadyPresent) {
+                        [outLines addObject:line];
+                    } else {
+                        NSString *newVal = val.length > 0 ? [NSString stringWithFormat:@"%@:%@", cleanSubdir, val] : cleanSubdir;
+                        [outLines addObject:[NSString stringWithFormat:@"DM_ROMFS_OVERLAY=%@", newVal]];
+                        changed = YES;
+                    }
+                    continue;
+                }
+            }
+        }
+        [outLines addObject:line];
+    }
+
+    if (!foundKey) {
+        [outLines addObject:[NSString stringWithFormat:@"DM_ROMFS_OVERLAY=%@", cleanSubdir]];
+        changed = YES;
+    }
+
+    if (!changed && [fm fileExistsAtPath:envURL.path]) {
+        return YES;
+    }
+
+    NSString *finalText = [[outLines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"];
+    return [finalText writeToURL:envURL atomically:YES encoding:NSUTF8StringEncoding error:error];
 }
 
 static NSError *LCMHModError(NSInteger code, NSString *msg) {
@@ -572,21 +763,30 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
 
 #pragma mark - Engine-Specific Deployment (Always runs on self.workQueue)
 
-- (BOOL)deployMHRiseLockedForGame:(LCMHGameEntry *)game messageOut:(NSString * _Nullable *)msgOut error:(NSError **)error {
+- (BOOL)deployREEngineLockedForGame:(LCMHGameEntry *)game
+                          isSwitch2:(BOOL)isSwitch2
+                         messageOut:(NSString * _Nullable *)msgOut
+                              error:(NSError **)error {
     if (!game.documentsURL) {
-        if (error) *error = LCMHModError(10, @"未找到游戏数据目录，请先启动一次怪物猎人崛起生成容器。");
+        if (error) *error = LCMHModError(10, @"未找到游戏数据目录，请先启动一次游戏生成容器。");
         return NO;
     }
 
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSURL *modsDir = [game.documentsURL URLByAppendingPathComponent:@"mods" isDirectory:YES];
+    NSString *targetSubdir = [self effectiveModSubdirForGame:game];
+    if (targetSubdir.length == 0 || [targetSubdir isEqualToString:@"."]) {
+        targetSubdir = isSwitch2 ? @"mods/romfs" : @"mods";
+    }
+    NSURL *modsDir = [game.documentsURL URLByAppendingPathComponent:targetSubdir isDirectory:YES];
     [fm createDirectoryAtURL:modsDir withIntermediateDirectories:YES attributes:nil error:nil];
 
-    // Remove previously LCModHub-managed .pak files
+    // Remove previously LCModHub-managed .pak files (check current subdir and legacy mods/)
     NSArray<NSString *> *oldManaged = self.mhriseManagedPaksByGame[game.gameKey] ?: @[];
+    NSURL *legacyModsDir = [game.documentsURL URLByAppendingPathComponent:@"mods" isDirectory:YES];
     for (NSString *pakName in oldManaged) {
         if (LCMHIsSafeRelativePath(pakName)) {
             [fm removeItemAtURL:[modsDir URLByAppendingPathComponent:pakName] error:nil];
+            [fm removeItemAtURL:[legacyModsDir URLByAppendingPathComponent:pakName] error:nil];
         }
     }
 
@@ -617,9 +817,10 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     }
 
     NSSet<NSString *> *oldSet = [NSSet setWithArray:oldManaged];
+    NSInteger minBasePatch = isSwitch2 ? 3 : 1; // PRAGMATA v196608 ships patch_002 + patch_003 -> patch_004+; MHRise 16.0.2 ships patch_001 -> patch_002+
     NSInteger basePatch = (self.mhrisePatchIndex >= 2 && self.mhrisePatchIndex <= 99)
         ? self.mhrisePatchIndex
-        : LCMHDetectSuggestedMHRisePatchIndex(game.documentsURL, oldSet);
+        : LCMHDetectSuggestedREEnginePatchIndex(game.documentsURL, oldSet, minBasePatch);
 
     NSMutableArray<NSString *> *newManaged = [NSMutableArray array];
     NSInteger nextPatch = basePatch;
@@ -630,7 +831,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         NSURL *mergedURL = [modsDir URLByAppendingPathComponent:mergedName];
         NSError *packErr = nil;
         if (!LCMHBuildMergedKPKAPakFromRoots(enabledPakRoots, mergedURL, self.mhriseUseDeflate, &mergedFileCount, &packErr)) {
-            if (error) *error = packErr ?: LCMHModError(11, @"打包 MHRise KPKA 补丁失败");
+            if (error) *error = packErr ?: LCMHModError(11, @"打包 RE Engine KPKA 补丁失败");
             return NO;
         }
         if (mergedFileCount > 0) {
@@ -652,25 +853,48 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         nextPatch++;
     }
 
+    // Switch 2 (PRAGMATA / DmIOS) requires DM_ROMFS_OVERLAY in Documents/env.txt to mount the overlay directory!
+    BOOL wroteEnvOverlay = NO;
+    if (isSwitch2 && newManaged.count > 0) {
+        wroteEnvOverlay = LCMHEnsureDmIOSEnvOverlay(game.documentsURL, targetSubdir, nil);
+    }
+
     // Merge Switch Atmosphere cheats for MHRise 16.0.2 (Build ID D2FD97779381FB9A)
-    NSURL *cheatURL = [game.documentsURL URLByAppendingPathComponent:@"cheats/D2FD97779381FB9A.txt"];
-    LCMHMergeManagedCheatsIntoFile(cheatURL, cheatContents);
+    if (!isSwitch2) {
+        NSURL *cheatURL = [game.documentsURL URLByAppendingPathComponent:@"cheats/D2FD97779381FB9A.txt"];
+        LCMHMergeManagedCheatsIntoFile(cheatURL, cheatContents);
+    } else if (cheatContents.count > 0) {
+        NSString *tid = game.switchTitleId.length ? game.switchTitleId : @"PRAGMATA";
+        NSURL *cheatURL = [game.documentsURL URLByAppendingPathComponent:[NSString stringWithFormat:@"cheats/%@.txt", tid]];
+        LCMHMergeManagedCheatsIntoFile(cheatURL, cheatContents);
+    }
 
     self.mhriseManagedPaksByGame[game.gameKey] = [newManaged copy];
     [self saveLibraryLocked];
 
     if (msgOut) {
         if (newManaged.count > 0) {
-            *msgOut = [NSString stringWithFormat:@"已生成 %@（含 %lu 个资产文件，共 %lu 个补丁包）",
-                       newManaged.firstObject, (unsigned long)mergedFileCount, (unsigned long)newManaged.count];
+            if (isSwitch2) {
+                *msgOut = [NSString stringWithFormat:@"已生成 %@/%@（%lu 个资产%@）",
+                           targetSubdir, newManaged.firstObject, (unsigned long)mergedFileCount,
+                           wroteEnvOverlay ? @" · 已配置 env.txt 挂载" : @""];
+            } else {
+                *msgOut = [NSString stringWithFormat:@"已生成 %@（含 %lu 个资产文件，共 %lu 个补丁包）",
+                           newManaged.firstObject, (unsigned long)mergedFileCount, (unsigned long)newManaged.count];
+            }
         } else if (cheatContents.count > 0) {
             *msgOut = [NSString stringWithFormat:@"已更新 %lu 组金手指到 Documents/cheats/", (unsigned long)cheatContents.count];
         } else {
-            *msgOut = @"已清理所有 MHRise 托管补丁包";
+            *msgOut = isSwitch2 ? @"已清理所有 Switch 2 托管补丁包" : @"已清理所有 MHRise 托管补丁包";
         }
     }
-    LCMHLog(@"MHRise deploy done for %@: %@", game.displayName, msgOut ? *msgOut : @"ok");
+    LCMHLog(@"RE Engine deploy (NSW2=%d) done for %@: %@", isSwitch2 ? 1 : 0, game.displayName, msgOut ? *msgOut : @"ok");
     return YES;
+}
+
+- (BOOL)deployMHRiseLockedForGame:(LCMHGameEntry *)game messageOut:(NSString * _Nullable *)msgOut error:(NSError **)error {
+    BOOL isSwitch2 = ([self effectiveAdapterForGame:game] == LCMHModAdapterREEngineNSW2);
+    return [self deployREEngineLockedForGame:game isSwitch2:isSwitch2 messageOut:msgOut error:error];
 }
 
 - (BOOL)deployMHGURecordLocked:(LCMHModRecord *)record
@@ -759,16 +983,22 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     NSFileManager *fm = NSFileManager.defaultManager;
     [fm createDirectoryAtURL:targetRoot withIntermediateDirectories:YES attributes:nil error:nil];
 
-    // Remove previously deployed files of this mod
+    // Remove previously deployed files of this mod and prune any now-empty mod subfolders
     for (NSString *rel in record.deployedRelativePaths) {
         if (!LCMHIsSafeRelativePath(rel)) continue;
         NSURL *u = [targetRoot URLByAppendingPathComponent:rel];
         [fm removeItemAtURL:u error:nil];
+        LCMHPruneEmptyDirectoriesUpTo(u.URLByDeletingLastPathComponent, targetRoot);
     }
 
     if (!enabled) {
         record.deployedRelativePaths = @[];
         return YES;
+    }
+
+    // For DmIOS Switch Overlay games, automatically ensure Documents/env.txt has DM_ROMFS_OVERLAY=<subdir>
+    if ([self effectiveAdapterForGame:game] == LCMHModAdapterSwitchOverlay && game.documentsURL) {
+        LCMHEnsureDmIOSEnvOverlay(game.documentsURL, [self effectiveModSubdirForGame:game], nil);
     }
 
     NSURL *stagedPayload = [[self stagingURLForGameKey:game.gameKey stagedFolder:record.stagedFolderName]
@@ -891,14 +1121,14 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                 finish(nil, extractErr ?: LCMHModError(4, @"读取文件夹失败"));
                 return;
             }
-        } else if (fmt == LCMHArchiveFormatKPKAPak || fmt == LCMHArchiveFormatSwitchNRO || fmt == LCMHArchiveFormatCheatText) {
+        } else if (fmt == LCMHArchiveFormatKPKAPak || fmt == LCMHArchiveFormatSwitchNRO || fmt == LCMHArchiveFormatCheatText || fmt == LCMHArchiveFormatSingleModFile) {
             NSURL *dst = [extractedDir URLByAppendingPathComponent:sourceURL.lastPathComponent];
             if (![fm copyItemAtURL:sourceURL toURL:dst error:&extractErr]) {
                 finish(nil, extractErr ?: LCMHModError(5, @"复制单文件 Mod 失败"));
                 return;
             }
         } else {
-            finish(nil, LCMHModError(6, @"未识别的文件格式。支持 .zip / .rar / .7z / .tar.gz / 文件夹 / .pak / .nro / 金手指 .txt。"));
+            finish(nil, LCMHModError(6, @"未识别的文件格式。支持 .zip / .rar / .7z / .tar.gz / 文件夹 / .pak / .pck / .dll / .nro / 金手指 .txt。"));
             return;
         }
 
@@ -940,13 +1170,19 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             }
         };
 
-        if (adapter == LCMHModAdapterMHRise) {
-            reportProgress(@"正在转换 PC 贴图 (.tex.28 -> Switch) 与路径映射…");
+        if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) {
+            BOOL isSwitch2 = (adapter == LCMHModAdapterREEngineNSW2);
+            reportProgress(isSwitch2
+                           ? @"正在转换 PC 路径 (natives/STM -> natives/NSW2) 并整理资产…"
+                           : @"正在转换 PC 贴图 (.tex.28 -> Switch) 与路径映射…");
             NSError *convErr = nil;
-            LCMHMHRiseConversionReport *rep = LCMHConvertAndStageMHRiseModTree(extractedDir, stagedDir, &convErr);
+            LCMHMHRiseConversionReport *rep = LCMHConvertAndStageREEngineModTree(extractedDir,
+                                                                                 stagedDir,
+                                                                                 isSwitch2 ? LCMHREEngineTargetNSW2 : LCMHREEngineTargetNSW,
+                                                                                 &convErr);
             if (!rep) {
                 [fm removeItemAtURL:stagedDir error:nil];
-                finish(nil, convErr ?: LCMHModError(7, @"MHRise Mod 转换失败"));
+                finish(nil, convErr ?: LCMHModError(7, isSwitch2 ? @"Switch 2 RE Engine Mod 转换失败" : @"MHRise Mod 转换失败"));
                 return;
             }
             record.summary = rep.summaryText;
@@ -957,10 +1193,12 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             [self.records addObject:record];
             [self saveLibraryLocked];
 
-            reportProgress(@"正在打包合并 RE Engine KPKA .pak 补丁…");
+            reportProgress(isSwitch2
+                           ? @"正在打包 Switch 2 KPKA .pak 补丁并配置 env.txt…"
+                           : @"正在打包合并 RE Engine KPKA .pak 补丁…");
             NSString *deployMsg = nil;
             NSError *depErr = nil;
-            if (![self deployMHRiseLockedForGame:game messageOut:&deployMsg error:&depErr]) {
+            if (![self deployREEngineLockedForGame:game isSwitch2:isSwitch2 messageOut:&deployMsg error:&depErr]) {
                 // Keep record staged but mark disabled if container doesn't exist yet
                 record.enabled = NO;
                 [self saveLibraryLocked];
@@ -1046,39 +1284,80 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             return;
         }
 
-        // Generic Folder / Switch Overlay adapter (Darkest Dungeon, RimWorld, Slay the Spire 2, Dying Light, Dark Souls, etc.)
+        // Non-Switch Per-Mod Subfolder / DmIOS Switch Overlay / Generic Folder adapters
         reportProgress(@"正在安装 Mod 到游戏数据目录…");
         [fm removeItemAtURL:stagedDir error:nil];
         [fm createDirectoryAtURL:stagedDir withIntermediateDirectories:YES attributes:nil error:nil];
         NSURL *payloadDir = [stagedDir URLByAppendingPathComponent:@"payload" isDirectory:YES];
 
-        // For RimWorld/Darkest Dungeon style folder-per-mod games, keep a named mod subfolder if archive had loose files
-        NSURL *unwrapped = LCMHUnwrapSingleWrapperDirectoryIfNeeded(extractedDir);
-        BOOL shouldWrapInModFolder = NO;
-        if (adapter == LCMHModAdapterGenericFolder) {
-            NSString *subLower = [self effectiveModSubdirForGame:game].lowercaseString;
-            if ([subLower isEqualToString:@"mods"] && [unwrapped.path isEqualToString:extractedDir.path]) {
-                // Check if root contains loose files (like project.xml, About/, modinfo)
-                NSArray<NSURL *> *top = [fm contentsOfDirectoryAtURL:unwrapped includingPropertiesForKeys:@[NSURLIsDirectoryKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
-                BOOL hasFilesAtRoot = NO;
-                for (NSURL *t in top) {
-                    NSNumber *isD = nil;
-                    [t getResourceValue:&isD forKey:NSURLIsDirectoryKey error:nil];
-                    if (!isD.boolValue) { hasFilesAtRoot = YES; break; }
-                }
-                if (hasFilesAtRoot) shouldWrapInModFolder = YES;
-            }
-        }
-
-        NSURL *copyTarget = shouldWrapInModFolder
-            ? [payloadDir URLByAppendingPathComponent:LCMHSanitizeIdentifier(cleanName) isDirectory:YES]
-            : payloadDir;
-        [fm createDirectoryAtURL:copyTarget.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         NSError *cpErr = nil;
-        if (![fm copyItemAtURL:unwrapped toURL:copyTarget error:&cpErr]) {
-            [fm removeItemAtURL:stagedDir error:nil];
-            finish(nil, cpErr ?: LCMHModError(9, @"暂存 Mod 文件失败"));
-            return;
+        NSString *extraSummaryTag = nil;
+
+        if (adapter == LCMHModAdapterModSubfolder) {
+            // RimWorld (About/About.xml), Slay the Spire 2 (mod_manifest.json / .pck / .dll),
+            // Darkest Dungeon (project.xml), Stardew Valley (manifest.json), Madeira PC ports:
+            // ALWAYS isolate each mod inside its own <ModFolder>/ so multiple mods never collide!
+            [fm createDirectoryAtURL:payloadDir withIntermediateDirectories:YES attributes:nil error:nil];
+            NSArray<NSURL *> *modRoots = LCMHFindPerModRootsInDirectory(extractedDir);
+            if (modRoots.count > 0) {
+                NSMutableSet<NSString *> *usedNames = [NSMutableSet set];
+                NSMutableArray<NSString *> *folderNames = [NSMutableArray array];
+                NSString *extractedCanon = LCMHCanonicalExistingPath(extractedDir);
+                for (NSURL *rootURL in modRoots) {
+                    NSString *rootCanon = LCMHCanonicalExistingPath(rootURL);
+                    NSString *baseName = [rootCanon isEqualToString:extractedCanon]
+                        ? LCMHSanitizeIdentifier(cleanName)
+                        : LCMHSanitizeIdentifier(rootURL.lastPathComponent);
+                    if (baseName.length == 0 || [baseName.lowercaseString isEqualToString:@"mods"]) {
+                        baseName = LCMHSanitizeIdentifier(cleanName);
+                    }
+                    NSString *uniqueName = baseName;
+                    NSUInteger suffix = 2;
+                    while ([usedNames containsObject:uniqueName.lowercaseString]) {
+                        uniqueName = [NSString stringWithFormat:@"%@_%lu", baseName, (unsigned long)suffix++];
+                    }
+                    [usedNames addObject:uniqueName.lowercaseString];
+                    [folderNames addObject:uniqueName];
+
+                    NSURL *dstRoot = [payloadDir URLByAppendingPathComponent:uniqueName isDirectory:YES];
+                    if (![fm copyItemAtURL:rootURL toURL:dstRoot error:&cpErr]) {
+                        [fm removeItemAtURL:stagedDir error:nil];
+                        finish(nil, cpErr ?: LCMHModError(9, @"暂存独立子目录 Mod 失败"));
+                        return;
+                    }
+                }
+                extraSummaryTag = (folderNames.count == 1)
+                    ? [NSString stringWithFormat:@"独立目录 %@/", folderNames.firstObject]
+                    : [NSString stringWithFormat:@"%lu 个独立 Mod 目录", (unsigned long)folderNames.count];
+            } else {
+                // No known manifest (e.g., pure Godot .pck / C# .dll / resource mod): unwrap junk outer dir, then wrap in <SanitizedName>/
+                NSURL *unwrapped = LCMHUnwrapSingleWrapperDirectoryIfNeeded(extractedDir);
+                NSString *folderName = LCMHSanitizeIdentifier(cleanName);
+                NSURL *dstRoot = [payloadDir URLByAppendingPathComponent:folderName isDirectory:YES];
+                if (![fm copyItemAtURL:unwrapped toURL:dstRoot error:&cpErr]) {
+                    [fm removeItemAtURL:stagedDir error:nil];
+                    finish(nil, cpErr ?: LCMHModError(9, @"暂存独立子目录 Mod 失败"));
+                    return;
+                }
+                extraSummaryTag = [NSString stringWithFormat:@"独立目录 %@/", folderName];
+            }
+        } else if (adapter == LCMHModAdapterSwitchOverlay) {
+            // DmIOS Switch / Switch 2 RomFS overlay: unwrap atmosphere/contents/<TID>/romfs/ or romfs/ directly to RomFS root!
+            NSURL *romfsRoot = LCMHFindSwitchRomFSRoot(extractedDir);
+            NSURL *srcRoot = romfsRoot ?: LCMHUnwrapSingleWrapperDirectoryIfNeeded(extractedDir);
+            if (![fm copyItemAtURL:srcRoot toURL:payloadDir error:&cpErr]) {
+                [fm removeItemAtURL:stagedDir error:nil];
+                finish(nil, cpErr ?: LCMHModError(9, @"暂存 RomFS 覆盖 Mod 失败"));
+                return;
+            }
+            extraSummaryTag = romfsRoot ? @"已自动提取 RomFS 根目录 · 自动配置 env.txt" : @"RomFS 覆盖 · 自动配置 env.txt";
+        } else {
+            NSURL *unwrapped = LCMHUnwrapSingleWrapperDirectoryIfNeeded(extractedDir);
+            if (![fm copyItemAtURL:unwrapped toURL:payloadDir error:&cpErr]) {
+                [fm removeItemAtURL:stagedDir error:nil];
+                finish(nil, cpErr ?: LCMHModError(9, @"暂存 Mod 文件失败"));
+                return;
+            }
         }
 
         attachPreviewLocked();
@@ -1089,9 +1368,14 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             finish(nil, depErr);
             return;
         }
-        record.summary = [NSString stringWithFormat:@"已部署 %lu 个文件 -> Documents/%@",
-                          (unsigned long)record.deployedRelativePaths.count,
-                          [self effectiveModSubdirForGame:game]];
+        NSString *effSubdir = [self effectiveModSubdirForGame:game];
+        if (extraSummaryTag.length > 0) {
+            record.summary = [NSString stringWithFormat:@"%@ · %lu 个文件 -> Documents/%@",
+                              extraSummaryTag, (unsigned long)record.deployedRelativePaths.count, effSubdir];
+        } else {
+            record.summary = [NSString stringWithFormat:@"已部署 %lu 个文件 -> Documents/%@",
+                              (unsigned long)record.deployedRelativePaths.count, effSubdir];
+        }
 
         [self.records addObject:record];
         [self saveLibraryLocked];
@@ -1111,8 +1395,11 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         NSString *msg = nil;
         BOOL ok = NO;
 
-        if (adapter == LCMHModAdapterMHRise) {
-            ok = [self deployMHRiseLockedForGame:game messageOut:&msg error:&err];
+        if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) {
+            ok = [self deployREEngineLockedForGame:game
+                                         isSwitch2:(adapter == LCMHModAdapterREEngineNSW2)
+                                        messageOut:&msg
+                                             error:&err];
         } else if (adapter == LCMHModAdapterMHGU) {
             ok = [self deployMHGURecordLocked:record enabled:enabled forGame:game error:&err];
             msg = enabled ? @"已启用 MHGU Mod" : @"已停用 MHGU Mod（自动添加 _ 前缀）";
@@ -1166,8 +1453,9 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         [self saveLibraryLocked];
 
         NSString *msg = @"已更新加载顺序";
-        if ([self effectiveAdapterForGame:game] == LCMHModAdapterMHRise) {
-            [self deployMHRiseLockedForGame:game messageOut:&msg error:nil];
+        LCMHModAdapterType ad = [self effectiveAdapterForGame:game];
+        if (ad == LCMHModAdapterMHRise || ad == LCMHModAdapterREEngineNSW2) {
+            [self deployREEngineLockedForGame:game isSwitch2:(ad == LCMHModAdapterREEngineNSW2) messageOut:&msg error:nil];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
@@ -1188,7 +1476,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             [fm removeItemAtURL:[modsDir URLByAppendingPathComponent:record.mhguDeployedFolderName] error:nil];
             [fm removeItemAtURL:[modsDir URLByAppendingPathComponent:[@"_" stringByAppendingString:record.mhguDeployedFolderName]] error:nil];
             [self deployMHGURecordLocked:record enabled:NO forGame:game error:nil];
-        } else if (adapter != LCMHModAdapterMHRise) {
+        } else if (adapter != LCMHModAdapterMHRise && adapter != LCMHModAdapterREEngineNSW2) {
             [self deployGenericRecordLocked:record enabled:NO forGame:game error:nil];
         }
 
@@ -1197,8 +1485,8 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         [self saveLibraryLocked];
 
         NSString *msg = @"已彻底删除 Mod";
-        if (adapter == LCMHModAdapterMHRise) {
-            [self deployMHRiseLockedForGame:game messageOut:&msg error:nil];
+        if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) {
+            [self deployREEngineLockedForGame:game isSwitch2:(adapter == LCMHModAdapterREEngineNSW2) messageOut:&msg error:nil];
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1213,7 +1501,8 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     dispatch_async(self.workQueue, ^{
         NSString *msg = nil;
         NSError *err = nil;
-        BOOL ok = [self deployMHRiseLockedForGame:game messageOut:&msg error:&err];
+        BOOL isSwitch2 = ([self effectiveAdapterForGame:game] == LCMHModAdapterREEngineNSW2);
+        BOOL ok = [self deployREEngineLockedForGame:game isSwitch2:isSwitch2 messageOut:&msg error:&err];
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
             if (completion) completion(ok, ok ? msg : err.localizedDescription);

@@ -8,7 +8,7 @@
 #define LCMH_BUILD_COMMIT @"dev"
 #endif
 
-NSString * const LCMHVersionString = @"1.2.2";
+NSString * const LCMHVersionString = @"1.3.0";
 NSString * const LCMHGitHubRepo = @"123huaiyy/LCModHub";
 NSNotificationName const LCMHModsDidChangeNotification = @"LCMHModsDidChangeNotification";
 NSNotificationName const LCMHSettingsDidChangeNotification = @"LCMHSettingsDidChangeNotification";
@@ -248,6 +248,11 @@ LCMHArchiveFormat LCMHDetectArchiveFormatAtURL(NSURL *fileURL) {
         return LCMHArchiveFormatSwitchNRO;
     }
 
+    // Godot PCK: "GDPC"
+    if (len >= 4 && b[0] == 'G' && b[1] == 'D' && b[2] == 'P' && b[3] == 'C') {
+        return LCMHArchiveFormatSingleModFile;
+    }
+
     // GZIP (1F 8B) or XZ (FD 37 7A 58 5A 00) -> .tar.gz / .tar.xz
     if ((len >= 2 && b[0] == 0x1F && b[1] == 0x8B) ||
         (len >= 6 && b[0] == 0xFD && b[1] == 0x37 && b[2] == 0x7A && b[3] == 0x58 && b[4] == 0x5A && b[5] == 0x00)) {
@@ -261,6 +266,7 @@ LCMHArchiveFormat LCMHDetectArchiveFormatAtURL(NSURL *fileURL) {
     if ([ext isEqualToString:@"tar"] || [ext isEqualToString:@"tgz"] || [ext isEqualToString:@"txz"] || [ext isEqualToString:@"gz"] || [ext isEqualToString:@"xz"]) return LCMHArchiveFormatTAR;
     if ([ext isEqualToString:@"pak"]) return LCMHArchiveFormatKPKAPak;
     if ([ext isEqualToString:@"nro"]) return LCMHArchiveFormatSwitchNRO;
+    if ([ext isEqualToString:@"pck"] || [ext isEqualToString:@"dll"]) return LCMHArchiveFormatSingleModFile;
     if ([ext isEqualToString:@"txt"] || [ext isEqualToString:@"pchtxt"]) return LCMHArchiveFormatCheatText;
     return LCMHArchiveFormatUnknown;
 }
