@@ -1361,9 +1361,10 @@ static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSS
 
     uint8_t ents[5 * 24];
     memset(ents, 0, sizeof(ents));
+    uint8_t *entsPtr = ents;
     void (^setEnt)(int, uint64_t, uint64_t, uint32_t, uint16_t, uint8_t) =
         ^(int idx, uint64_t a, uint64_t b, uint32_t nameOff, uint16_t nlen, uint8_t type) {
-            uint8_t *e = ents + idx * 24;
+            uint8_t *e = entsPtr + idx * 24;
             t_wr64(e + 0, a);
             t_wr64(e + 8, b);
             t_wr32(e + 16, nameOff);
