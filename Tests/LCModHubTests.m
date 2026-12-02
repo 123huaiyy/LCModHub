@@ -3,6 +3,7 @@
 #import "../Sources/LCMHZipArchive.h"
 #import "../Sources/LCMHREEngineConverter.h"
 #import "../Sources/LCMHEventQuestUnlocker.h"
+#import "../Sources/LCMHModManager.h"
 #import "../Sources/LCMHDownloader.h"
 #import "../Sources/LCMHNexusClient.h"
 #import <zlib.h>
@@ -596,9 +597,132 @@ static void TestMultiStreamDownloader(NSURL *tmpDir) {
     printf("  [PASS] Motrix-style Multi-Stream Downloader (6-thread 206 Range + 503 backoff + mid-chunk micro-resume + 200 fallback)\n");
 }
 
+static void SpinUntilDone(BOOL *doneFlag, NSTimeInterval timeoutSec) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeoutSec];
+    while (!(*doneFlag) && [deadline timeIntervalSinceNow] > 0) {
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    assert(*doneFlag);
+}
+
+static void TestModManagerEndToEnd(NSURL *tmpDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+
+    // 1. Generic Folder game (PRAGMATA / RimWorld style) -> import, toggle off, toggle on, delete
+    LCMHGameEntry *genGame = [LCMHGameEntry new];
+    genGame.gameKey = [NSString stringWithFormat:@"test_gen_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    genGame.displayName = @"PRAGMATA Test";
+    genGame.defaultAdapter = LCMHModAdapterGenericFolder;
+    genGame.defaultModSubdir = @"mods";
+    genGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"gen_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:genGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSURL *genZip = [tmpDir URLByAppendingPathComponent:@"diana_outfit.zip"];
+    NSError *err = nil;
+    NSData *pakPayload = [@"SILVERWOLF_OUTFIT_DATA" dataUsingEncoding:NSUTF8StringEncoding];
+    assert([LCMHZipArchive createZipAtURL:genZip fromEntries:@{@"Diana/silverwolf.pak": pakPayload} error:&err]);
+
+    __block BOOL done = NO;
+    __block LCMHModRecord *rec1 = nil;
+    __block NSError *impErr = nil;
+    [mgr importModFromURL:genZip intoGame:genGame displayName:@"Diana - Silver Wolf" author:@"JPTHEHERO" version:@"1.0" nexusDomain:@"pragmata" nexusModId:99 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec1 = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec1 != nil && impErr == nil && rec1.enabled);
+    assert([mgr modsForGameKey:genGame.gameKey].count == 1);
+    NSURL *deployedGenFile = [genGame.documentsURL URLByAppendingPathComponent:@"mods/silverwolf.pak"];
+    assert([fm fileExistsAtPath:deployedGenFile.path]);
+
+    done = NO;
+    __block BOOL toggleOK = NO;
+    [mgr setMod:rec1 enabled:NO forGame:genGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && ![fm fileExistsAtPath:deployedGenFile.path]);
+
+    done = NO; toggleOK = NO;
+    [mgr setMod:rec1 enabled:YES forGame:genGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && [fm fileExistsAtPath:deployedGenFile.path]);
+
+    done = NO; toggleOK = NO;
+    [mgr deleteMod:rec1 forGame:genGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && [mgr modsForGameKey:genGame.gameKey].count == 0 && ![fm fileExistsAtPath:deployedGenFile.path]);
+
+    // 2. MHRise game -> import PC .tex.28 zip -> auto-convert + KPKA .pak -> disable -> delete
+    LCMHGameEntry *riseGame = [LCMHGameEntry new];
+    riseGame.gameKey = [NSString stringWithFormat:@"test_rise_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    riseGame.displayName = @"MHRise Test";
+    riseGame.defaultAdapter = LCMHModAdapterMHRise;
+    riseGame.defaultModSubdir = @"mods";
+    riseGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"rise_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:riseGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSURL *riseZip = [tmpDir URLByAppendingPathComponent:@"rise_armor.zip"];
+    NSData *pcTex = BuildSyntheticPCTex28(64, 32, 0x62, 4, 4, 16, 1, 2);
+    assert([LCMHZipArchive createZipAtURL:riseZip fromEntries:@{@"ArmorMod/natives/STM/player/armor.tex.28": pcTex} error:&err]);
+
+    done = NO; rec1 = nil; impErr = nil;
+    [mgr importModFromURL:riseZip intoGame:riseGame displayName:@"ArmorMod" author:@"Tester" version:@"1.0" nexusDomain:@"monsterhunterrise" nexusModId:42 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec1 = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec1 != nil && impErr == nil);
+    NSURL *pakOut = [riseGame.documentsURL URLByAppendingPathComponent:@"mods/re_chunk_000.pak.patch_002.pak"];
+    assert([fm fileExistsAtPath:pakOut.path]);
+    LCMHKPKAInfo pinfo = LCMHInspectKPKAPakAtURL(pakOut);
+    assert(pinfo.valid && pinfo.totalFiles == 1);
+
+    done = NO; toggleOK = NO;
+    [mgr setMod:rec1 enabled:NO forGame:riseGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && ![fm fileExistsAtPath:pakOut.path]);
+
+    done = NO; toggleOK = NO;
+    [mgr deleteMod:rec1 forGame:riseGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && [mgr modsForGameKey:riseGame.gameKey].count == 0);
+
+    // 3. MHGU game -> import RomFS zip -> underscore disable -> re-enable -> delete
+    LCMHGameEntry *guGame = [LCMHGameEntry new];
+    guGame.gameKey = [NSString stringWithFormat:@"test_gu_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    guGame.displayName = @"MHGU Test";
+    guGame.defaultAdapter = LCMHModAdapterMHGU;
+    guGame.defaultModSubdir = @"data/mods";
+    guGame.documentsURL = [tmpDir URLByAppendingPathComponent:@"gu_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:guGame.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSURL *guZip = [tmpDir URLByAppendingPathComponent:@"gu_hd.zip"];
+    assert([LCMHZipArchive createZipAtURL:guZip fromEntries:@{@"romfs/nativeNX/test.arc": pakPayload} error:&err]);
+
+    done = NO; rec1 = nil; impErr = nil;
+    [mgr importModFromURL:guZip intoGame:guGame displayName:@"GUHDPack" author:@"GB" version:@"1.0" nexusDomain:nil nexusModId:0 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec1 = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec1 != nil && impErr == nil);
+    NSURL *guActive = [guGame.documentsURL URLByAppendingPathComponent:@"data/mods/GUHDPack"];
+    NSURL *guDisabled = [guGame.documentsURL URLByAppendingPathComponent:@"data/mods/_GUHDPack"];
+    assert([fm fileExistsAtPath:guActive.path]);
+
+    done = NO; toggleOK = NO;
+    [mgr setMod:rec1 enabled:NO forGame:guGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && ![fm fileExistsAtPath:guActive.path] && [fm fileExistsAtPath:guDisabled.path]);
+
+    done = NO; toggleOK = NO;
+    [mgr deleteMod:rec1 forGame:guGame completion:^(BOOL ok, NSString *msg) { toggleOK = ok; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(toggleOK && [mgr modsForGameKey:guGame.gameKey].count == 0);
+
+    printf("  [PASS] LCMHModManager End-to-End (Generic + MHRise + MHGU import/toggle/delete, zero workQueue deadlock)\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.2.0 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.2.1 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -607,6 +731,7 @@ int main(int argc, const char * argv[]) {
         TestUniversalArchives(tmpDir);
         TestCompatibilityEngine();
         TestMultiStreamDownloader(tmpDir);
+        TestModManagerEndToEnd(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -616,7 +741,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.2.0 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.2.1 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

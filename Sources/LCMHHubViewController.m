@@ -1049,28 +1049,29 @@
 
 - (void)importDownloadedFileURL:(NSURL *)localFileURL suggestedName:(NSString *)suggestedFileName sourceTitle:(NSString *)title {
     if (!self.selectedGame) return;
-    [self showBusyAlertTitle:@"下载完成，正在解压安装…" message:suggestedFileName];
     __weak typeof(self) weakSelf = self;
-    [[LCMHModManager sharedManager] importModFromURL:localFileURL
-                                            intoGame:self.selectedGame
-                                         displayName:suggestedFileName.stringByDeletingPathExtension
-                                              author:title
-                                             version:nil
-                                         nexusDomain:nil
-                                          nexusModId:0
-                                            progress:^(NSString *statusText) {
-        weakSelf.busyAlert.message = statusText;
-    } completion:^(LCMHModRecord *record, NSError *error) {
-        [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
-        [weakSelf dismissBusyAlertWithCompletion:^{
-            if (!record || error) {
-                [weakSelf showAlertTitle:@"安装未完成" message:error.localizedDescription ?: @"无法识别所下载文件内容。"];
-                return;
-            }
-            NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
-            if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
-            [weakSelf showAlertTitle:@"安装成功" message:msg];
-            [weakSelf switchToTabIndex:0];
+    [self showBusyAlertTitle:@"下载完成，正在解压安装…" message:suggestedFileName completion:^{
+        [[LCMHModManager sharedManager] importModFromURL:localFileURL
+                                                intoGame:weakSelf.selectedGame
+                                             displayName:suggestedFileName.stringByDeletingPathExtension
+                                                  author:title
+                                                 version:nil
+                                             nexusDomain:nil
+                                              nexusModId:0
+                                                progress:^(NSString *statusText) {
+            weakSelf.busyAlert.message = statusText;
+        } completion:^(LCMHModRecord *record, NSError *error) {
+            [NSFileManager.defaultManager removeItemAtURL:localFileURL error:nil];
+            [weakSelf dismissBusyAlertWithCompletion:^{
+                if (!record || error) {
+                    [weakSelf showAlertTitle:@"安装未完成" message:error.localizedDescription ?: @"无法识别所下载文件内容。"];
+                    return;
+                }
+                NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
+                if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
+                [weakSelf showAlertTitle:@"安装成功" message:msg];
+                [weakSelf switchToTabIndex:0];
+            }];
         }];
     }];
 }
@@ -1107,28 +1108,28 @@
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
     if (!url || !self.selectedGame) return;
-    [self showBusyAlertTitle:@"正在解压并导入 Mod…" message:url.lastPathComponent];
-
     __weak typeof(self) weakSelf = self;
-    [[LCMHModManager sharedManager] importModFromURL:url
-                                            intoGame:self.selectedGame
-                                         displayName:nil
-                                              author:@"本地导入"
-                                             version:nil
-                                         nexusDomain:nil
-                                          nexusModId:0
-                                            progress:^(NSString *statusText) {
-        weakSelf.busyAlert.message = statusText;
-    } completion:^(LCMHModRecord *record, NSError *error) {
-        [weakSelf dismissBusyAlertWithCompletion:^{
-            if (!record || error) {
-                [weakSelf showAlertTitle:@"导入失败" message:error.localizedDescription ?: @"无法导入所选文件。"];
-                return;
-            }
-            NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
-            if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
-            [weakSelf showAlertTitle:@"导入并启用成功" message:msg];
-            [weakSelf switchToTabIndex:0];
+    [self showBusyAlertTitle:@"正在解压并导入 Mod…" message:url.lastPathComponent completion:^{
+        [[LCMHModManager sharedManager] importModFromURL:url
+                                                intoGame:weakSelf.selectedGame
+                                             displayName:nil
+                                                  author:@"本地导入"
+                                                 version:nil
+                                             nexusDomain:nil
+                                              nexusModId:0
+                                                progress:^(NSString *statusText) {
+            weakSelf.busyAlert.message = statusText;
+        } completion:^(LCMHModRecord *record, NSError *error) {
+            [weakSelf dismissBusyAlertWithCompletion:^{
+                if (!record || error) {
+                    [weakSelf showAlertTitle:@"导入失败" message:error.localizedDescription ?: @"无法导入所选文件。"];
+                    return;
+                }
+                NSMutableString *msg = [NSMutableString stringWithFormat:@"%@\n%@", record.name, record.summary];
+                if (record.warnings.count > 0) [msg appendFormat:@"\n\n注意事项：\n%@", [record.warnings componentsJoinedByString:@"\n"]];
+                [weakSelf showAlertTitle:@"导入并启用成功" message:msg];
+                [weakSelf switchToTabIndex:0];
+            }];
         }];
     }];
 }
@@ -1709,9 +1710,19 @@
 #pragma mark - Helpers
 
 - (void)showBusyAlertTitle:(NSString *)title message:(NSString *)message {
+    [self showBusyAlertTitle:title message:message completion:nil];
+}
+
+- (void)showBusyAlertTitle:(NSString *)title message:(NSString *)message completion:(nullable void (^)(void))completion {
+    if (self.busyAlert) {
+        self.busyAlert.title = title;
+        self.busyAlert.message = message;
+        if (completion) completion();
+        return;
+    }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     self.busyAlert = ac;
-    [self presentViewController:ac animated:YES completion:nil];
+    [self presentViewController:ac animated:YES completion:completion];
 }
 
 - (void)dismissBusyAlertWithCompletion:(void (^)(void))completion {

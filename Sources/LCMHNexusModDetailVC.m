@@ -353,8 +353,9 @@
     LCMHDownloadSheetVC *sheet = [[LCMHDownloadSheetVC alloc] initWithDownloadRequest:req modTitle:self.modItem.name];
     __weak typeof(self) weakSelf = self;
     sheet.onDownloadFinished = ^(NSURL *localFileURL, NSString *resolvedName) {
-        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:resolvedName];
-        [weakSelf installDownloadedLocalFile:localFileURL version:file.version];
+        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:resolvedName completion:^{
+            [weakSelf installDownloadedLocalFile:localFileURL version:file.version];
+        }];
     };
     sheet.onRequestWebFallback = ^(NSURL *fallbackURL) {
         [weakSelf presentWebDownloaderForURL:fallbackURL expectedFileName:fname fileVersion:file.version];
@@ -370,8 +371,9 @@
                                                                       expectedFileName:expectedName];
     __weak typeof(self) weakSelf = self;
     webVC.onDownloadCompleted = ^(NSURL *localFileURL, NSString *suggestedFileName) {
-        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:suggestedFileName];
-        [weakSelf installDownloadedLocalFile:localFileURL version:version];
+        [weakSelf showProgressAlertTitle:@"下载完成，正在自动解压安装…" message:suggestedFileName completion:^{
+            [weakSelf installDownloadedLocalFile:localFileURL version:version];
+        }];
     };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:webVC];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
@@ -413,14 +415,19 @@
 }
 
 - (void)showProgressAlertTitle:(NSString *)title message:(NSString *)message {
+    [self showProgressAlertTitle:title message:message completion:nil];
+}
+
+- (void)showProgressAlertTitle:(NSString *)title message:(NSString *)message completion:(nullable void (^)(void))completion {
     if (self.progressAlert) {
         self.progressAlert.title = title;
         self.progressAlert.message = message;
+        if (completion) completion();
         return;
     }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     self.progressAlert = ac;
-    [self presentViewController:ac animated:YES completion:nil];
+    [self presentViewController:ac animated:YES completion:completion];
 }
 
 - (void)dismissProgressAlertWithCompletion:(void (^)(void))completion {

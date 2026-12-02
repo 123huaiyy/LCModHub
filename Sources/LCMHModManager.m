@@ -106,6 +106,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
 
 @end
 
+static void * const kLCMHWorkQueueSpecificKey = (void *)&kLCMHWorkQueueSpecificKey;
+
 @interface LCMHModManager ()
 @property (nonatomic, strong) dispatch_queue_t workQueue;
 @property (nonatomic, strong) NSMutableArray<LCMHModRecord *> *records;
@@ -128,6 +130,7 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     self = [super init];
     if (self) {
         _workQueue = dispatch_queue_create("com.lcmodhub.modmanager", DISPATCH_QUEUE_SERIAL);
+        dispatch_queue_set_specific(_workQueue, kLCMHWorkQueueSpecificKey, kLCMHWorkQueueSpecificKey, NULL);
         _records = [NSMutableArray array];
         _gameOverrides = [NSMutableDictionary dictionary];
         _mhriseManagedPaksByGame = [NSMutableDictionary dictionary];
@@ -138,6 +141,15 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
         [self loadFromDisk];
     }
     return self;
+}
+
+- (void)performSyncOnWorkQueue:(dispatch_block_t)block {
+    if (!block) return;
+    if (dispatch_get_specific(kLCMHWorkQueueSpecificKey) == kLCMHWorkQueueSpecificKey) {
+        block();
+    } else {
+        dispatch_sync(self.workQueue, block);
+    }
 }
 
 - (NSURL *)settingsFileURL {
@@ -243,9 +255,9 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
 
 - (LCMHGameOverrideConfig *)overrideConfigForGameKey:(NSString *)gameKey {
     __block LCMHGameOverrideConfig *res = nil;
-    dispatch_sync(self.workQueue, ^{
+    [self performSyncOnWorkQueue:^{
         res = self.gameOverrides[gameKey] ?: [LCMHGameOverrideConfig new];
-    });
+    }];
     return res;
 }
 
@@ -328,23 +340,23 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
 
 - (NSArray<LCMHModRecord *> *)modsForGameKey:(NSString *)gameKey {
     __block NSArray<LCMHModRecord *> *out = @[];
-    dispatch_sync(self.workQueue, ^{
+    [self performSyncOnWorkQueue:^{
         NSMutableArray *m = [NSMutableArray array];
         for (LCMHModRecord *r in self.records) {
             if ([r.gameKey isEqualToString:gameKey]) [m addObject:r];
         }
         out = [m copy];
-    });
+    }];
     return out;
 }
 
 - (NSUInteger)totalEnabledModCount {
     __block NSUInteger c = 0;
-    dispatch_sync(self.workQueue, ^{
+    [self performSyncOnWorkQueue:^{
         for (LCMHModRecord *r in self.records) {
             if (r.enabled) c++;
         }
-    });
+    }];
     return c;
 }
 

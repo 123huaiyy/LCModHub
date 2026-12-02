@@ -48,22 +48,21 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.md <<EOF
-          ## LCModHub ${TAG}（内置类 Motrix 多线程下载引擎 + 全网 Mod 站大一统）
+          ## LCModHub ${TAG}（紧急修复：彻底修复下载完成导入瞬间闪退的队列死锁 Bug）
 
-          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，仍保持 100% Apple 系统库依赖、零方法交换、严格宿主守护）。
+          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，100% Apple 系统库依赖、零方法交换、严格宿主守护）。
 
-          ### 本版重磅升级 (${TAG})
-          - **⚡ 内置类 Motrix（aria2）多线程分片下载引擎（彻底告别单线程超时中断）**：
-            - **网页自动抓直链转交**：在内置浏览器点击下载（N网 Slow Download / 3DM / 游侠 / 9DM / 香蕉网 / GBAtemp / ModDB / CurseForge / mod.io 等）后，自动提取真实 CDN 直链 + 登录 Cookie + UA + Referer，立刻转交给内置多线程下载器（取代容易超时的单线程 \`WKDownload\`）；遇罕见一次性令牌时一键回退浏览器备用通道。
-            - **多线程并发 + 节点波动微断点续传**：默认 **6 线程并发分片**（设置页支持自由切换 1 / 4 / 6 / 8 线程），直写磁盘零内存峰值；遇 429/503 限流自动降速重试，单分片超时断连仅从当前已写字节精确续传，不再重头下！
-            - **类 Motrix 实时下载卡片**：实时显示网速（MB/s）、活跃线程数、剩余时间 ETA、**暂停 / 断点继续**，以及 **「📋 复制直链」**（也可直接粘贴到电脑 Motrix），并在「全网站点」顶部支持 **「⚡ 粘贴直链立即多线程下载」**。
-          - **🌐 全网主流 Mod 站大一统接入**：
-            - **免登录原生直下源（0 跳页一键多线程直下）**：除原有 **N网 (NexusMods)** 与 **香蕉网 (GameBanana)** 外，全新原生接入 **🐙 GitHub Releases**（按当前游戏直搜开源 Mod/汉化/补丁）、**⚡ Thunderstore**（含全站专区搜索与缓存）、**🧩 Modrinth**！
-            - **全网站点大全（持久登录态 + 全站自动抓直链加速解压）**：整合 **3DM Mod 站**、**游侠网补丁站**、**9DM 论坛**、**GBAtemp（Switch RomFS/怪猎/金手指）**、**ModDB**、**CurseForge**、**mod.io**、**Thunderstore / Modrinth / GitHub 网页版**，并新增 **⭐ 我的常用站点收藏夹**（支持自由添加与左滑删除）。
-          - **完整继承 v1.1.1 修复**：iOS \`realpath\` 解压防误报、MHRise \`FirstNatives\` 降级「🟡 仅PC需·转PAK绕过」、边缘世界 / 杀戮尖塔 2 / 星露谷 / 空洞骑士 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
+          ### 本版关键修复 (${TAG})
+          - **彻底修复「下载完 Mod 导入瞬间闪退且列表里看不到 Mod」的致命 Bug**：
+            - 根因：\`LCMHModManager\` 在串行队列 \`workQueue\` 中执行导入、开关、移动顺序、删除时，内部嵌套调用了 \`effectiveAdapterForGame:\` / \`effectiveModSubdirForGame:\`，进而对同一串行队列触发 \`dispatch_sync\` 导致 iOS \`libdispatch\` 立即终止进程。
+            - 修复：改用 \`dispatch_queue_set_specific\` 识别当前队列，实现绝对无死锁的同步读取，并同步修复极速导入时的弹窗展示竞态；同时在 CI 中新增完整的 **\`LCMHModManager\` 端到端全链路单元测试**（真实跑完 通用目录 / MHRise / MHGU 的导入、启用、停用、重排、删除全流程）。
+          - **完整包含 v1.2.0 全部新特性**：
+            - ⚡ 内置类 Motrix（aria2）6 线程并发分片下载引擎（N网 Slow Download / 3DM / 游侠 / 9DM / 香蕉网等网页自动抓直链转交、实时网速/ETA、暂停续传、429/503 自动降速与分片微续传、一键复制直链与粘贴直链直下）。
+            - 🌐 全网主流 Mod 站大一统（N网 / 香蕉网 / GitHub Releases / Thunderstore / Modrinth 免登录直下 + 3DM / 游侠 / 9DM / GBAtemp / ModDB / CurseForge / mod.io + 自定义站点收藏夹）。
+            - 🛠️ 含 v1.1.1 iOS \`realpath\` 解压修复、MHRise \`FirstNatives\` 降级「🟡 仅PC需·转PAK绕过」、边缘世界/杀戮尖塔2/星露谷/空洞骑士 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
 
           ### 包含文件
-          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套宿主单元测试含本地 HTTP Range 多线程压测通过）
+          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 11 组宿主端到端单元测试通过）
           - \`SHA256SUMS.txt\`：SHA-256 校验和
           EOF
 

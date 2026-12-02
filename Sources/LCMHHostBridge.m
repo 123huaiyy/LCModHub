@@ -7,8 +7,10 @@
 @end
 
 static NSString *LCMHCachedLCVersion = nil;
+#if TARGET_OS_IPHONE
 static NSCache<NSString *, UIImage *> *LCMHIconCache = nil;
 static dispatch_queue_t LCMHIconQueue = nil;
+#endif
 
 static id LCMHSendId(id target, NSString *selectorName) {
     if (!target) return nil;
@@ -37,12 +39,14 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
 @implementation LCMHHostBridge
 
 + (void)initialize {
+#if TARGET_OS_IPHONE
     if (self == [LCMHHostBridge class]) {
         LCMHIconCache = [NSCache new];
         LCMHIconCache.countLimit = 80;
         LCMHIconCache.totalCostLimit = 12 * 1024 * 1024;
         LCMHIconQueue = dispatch_queue_create("com.lcmodhub.icons", DISPATCH_QUEUE_SERIAL);
     }
+#endif
 }
 
 + (BOOL)isLiveContainerHostUI {
@@ -341,6 +345,7 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
     return games;
 }
 
+#if TARGET_OS_IPHONE
 + (nullable UIImage *)fastIconForBundleURL:(NSURL *)bundleURL {
     if (!bundleURL) return nil;
     NSArray<NSString *> *names = @[
@@ -445,6 +450,7 @@ static BOOL LCMHViewHasMultitaskGuest(UIView *view, NSUInteger depth) {
     if (!window) return NO;
     return LCMHViewHasMultitaskGuest(window.rootViewController.view, 0);
 }
+#endif
 
 + (void)checkForLatestReleaseWithCompletion:(void (^)(NSString * _Nullable, NSString * _Nullable, NSError * _Nullable))completion {
     if (!completion) return;
