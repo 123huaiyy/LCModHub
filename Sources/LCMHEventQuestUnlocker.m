@@ -11,9 +11,7 @@ static NSError *LCMHEventError(NSInteger code, NSString *msg) {
     return [NSError errorWithDomain:LCMHEventUnlockErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey: msg ?: @"活动任务解锁失败"}];
 }
 
-static inline uint16_t eu_rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static inline uint32_t eu_rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
-static inline void eu_wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFF); p[1] = (uint8_t)((v >> 8) & 0xFF); }
 static inline void eu_wr32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v & 0xFF); p[1] = (uint8_t)((v >> 8) & 0xFF);
     p[2] = (uint8_t)((v >> 16) & 0xFF); p[3] = (uint8_t)((v >> 24) & 0xFF);

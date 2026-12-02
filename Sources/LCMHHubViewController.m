@@ -1,5 +1,6 @@
 #import "LCMHHubViewController.h"
 #import "LCMHCommon.h"
+#import "LCMHZipArchive.h"
 #import "LCMHHostBridge.h"
 #import "LCMHModManager.h"
 #import "LCMHNexusClient.h"
