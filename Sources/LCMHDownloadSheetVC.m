@@ -14,7 +14,7 @@
 @property (nonatomic, strong) UIProgressView *progressView;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *pauseButton;
-@property (nonatomic, strong) UIButton *copyLinkButton;
+@property (nonatomic, strong) UIButton *linkCopyButton;
 @property (nonatomic, strong) UIButton *cancelButton;
 @property (nonatomic, copy) NSString *latestDirectURL;
 @end
@@ -107,10 +107,10 @@
     [card addSubview:self.statusLabel];
 
     self.pauseButton = [self makeActionButtonTitle:@"暂停" tint:UIColor.systemTealColor action:@selector(pauseResumeTapped)];
-    self.copyLinkButton = [self makeActionButtonTitle:@"复制直链" tint:UIColor.systemIndigoColor action:@selector(copyLinkTapped)];
+    self.linkCopyButton = [self makeActionButtonTitle:@"复制直链" tint:UIColor.systemIndigoColor action:@selector(copyLinkTapped)];
     self.cancelButton = [self makeActionButtonTitle:@"取消" tint:UIColor.systemRedColor action:@selector(cancelTapped)];
 
-    UIStackView *btnRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.pauseButton, self.copyLinkButton, self.cancelButton]];
+    UIStackView *btnRow = [[UIStackView alloc] initWithArrangedSubviews:@[self.pauseButton, self.linkCopyButton, self.cancelButton]];
     btnRow.translatesAutoresizingMaskIntoConstraints = NO;
     btnRow.axis = UILayoutConstraintAxisHorizontal;
     btnRow.distribution = UIStackViewDistributionFillEqually;
