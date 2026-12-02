@@ -1,0 +1,269 @@
+#import <UIKit/UIKit.h>
+#import "LCMHCommon.h"
+#import "LCMHHostBridge.h"
+#import "LCMHModManager.h"
+#import "LCMHNexusClient.h"
+#import "LCMHHubViewController.h"
+
+@interface LCMHFloatingEntryController : NSObject
+@property (nonatomic, weak, nullable) UIWindow *attachedWindow;
+@property (nonatomic, strong, nullable) UIView *pillView;
+@property (nonatomic, strong, nullable) NSTimer *visibilityTimer;
+@property (nonatomic, assign) BOOL hubPresented;
++ (instancetype)sharedController;
+- (void)start;
+@end
+
+@implementation LCMHFloatingEntryController
+
++ (instancetype)sharedController {
+    static LCMHFloatingEntryController *inst = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        inst = [[LCMHFloatingEntryController alloc] init];
+    });
+    return inst;
+}
+
+- (void)start {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(scheduleAttach) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(scheduleAttach) name:UIWindowDidBecomeKeyNotification object:nil];
+    [nc addObserver:self selector:@selector(scheduleAttach) name:UIWindowDidBecomeVisibleNotification object:nil];
+    [nc addObserver:self selector:@selector(purgeCachesNow) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [nc addObserver:self selector:@selector(purgeCachesNow) name:LCMHPrepareForGameLaunchNotification object:nil];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self ensureMounted];
+    });
+
+    self.visibilityTimer = [NSTimer scheduledTimerWithTimeInterval:0.8
+                                                            target:self
+                                                          selector:@selector(syncVisibility)
+                                                          userInfo:nil
+                                                           repeats:YES];
+}
+
+- (void)purgeCachesNow {
+    [[LCMHNexusClient sharedClient] purgeThumbnailCache];
+    [LCMHHostBridge purgeIconCache];
+}
+
+- (void)scheduleAttach {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self ensureMounted];
+        [self syncVisibility];
+    });
+}
+
+- (nullable UIWindow *)activeHostWindow {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        for (UIWindow *w in ws.windows) {
+            if (w.isKeyWindow && !w.hidden && w.rootViewController != nil) {
+                return w;
+            }
+        }
+        for (UIWindow *w in ws.windows) {
+            if (!w.hidden && w.rootViewController != nil) {
+                return w;
+            }
+        }
+    }
+    return nil;
+}
+
+- (void)ensureMounted {
+    if (![LCMHHostBridge isLiveContainerHostUI]) return;
+    UIWindow *win = [self activeHostWindow];
+    if (!win) return;
+
+    if (!self.pillView) {
+        [self buildPillView];
+    }
+    if (self.pillView.superview != win) {
+        [win addSubview:self.pillView];
+        self.attachedWindow = win;
+        [self applySavedPositionInWindow:win];
+    }
+    [win bringSubviewToFront:self.pillView];
+}
+
+- (void)buildPillView {
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 92, 40)];
+    container.layer.cornerRadius = 20.0;
+    container.layer.shadowColor = UIColor.blackColor.CGColor;
+    container.layer.shadowOpacity = 0.22;
+    container.layer.shadowRadius = 10.0;
+    container.layer.shadowOffset = CGSizeMake(0, 4);
+
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+    blur.frame = container.bounds;
+    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    blur.layer.cornerRadius = 20.0;
+    blur.layer.masksToBounds = YES;
+    blur.layer.borderWidth = 0.8;
+    blur.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.55].CGColor;
+    blur.userInteractionEnabled = NO;
+    [container addSubview:blur];
+
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    btn.frame = container.bounds;
+    btn.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIFontWeightSemibold];
+    [btn setImage:[UIImage systemImageNamed:@"puzzlepiece.extension.fill" withConfiguration:symCfg] forState:UIControlStateNormal];
+    [btn setTitle:@" Mod" forState:UIControlStateNormal];
+    btn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    btn.tintColor = UIColor.systemTealColor;
+    [btn addTarget:self action:@selector(openModHubTapped) forControlEvents:UIControlEventTouchUpInside];
+    [container addSubview:btn];
+
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    [container addGestureRecognizer:pan];
+
+    self.pillView = container;
+}
+
+- (void)applySavedPositionInWindow:(UIWindow *)win {
+    if (!self.pillView || !win) return;
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    UIEdgeInsets safe = win.safeAreaInsets;
+    CGFloat bw = self.pillView.bounds.size.width;
+    CGFloat bh = self.pillView.bounds.size.height;
+    CGFloat minX = safe.left + 10.0 + bw * 0.5;
+    CGFloat maxX = win.bounds.size.width - safe.right - 10.0 - bw * 0.5;
+    CGFloat minY = safe.top + 56.0 + bh * 0.5;
+    CGFloat maxY = win.bounds.size.height - safe.bottom - 76.0 - bh * 0.5;
+
+    CGFloat cx = minX + (maxX - minX) * (CGFloat)MAX(0.0, MIN(1.0, mgr.floatingButtonNormX));
+    CGFloat cy = minY + (maxY - minY) * (CGFloat)MAX(0.0, MIN(1.0, mgr.floatingButtonNormY));
+    self.pillView.center = CGPointMake(MAX(minX, MIN(maxX, cx)), MAX(minY, MIN(maxY, cy)));
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)pan {
+    UIWindow *win = self.attachedWindow ?: [self activeHostWindow];
+    if (!win || !self.pillView) return;
+    CGPoint trans = [pan translationInView:win];
+    [pan setTranslation:CGPointZero inView:win];
+
+    UIEdgeInsets safe = win.safeAreaInsets;
+    CGFloat bw = self.pillView.bounds.size.width;
+    CGFloat bh = self.pillView.bounds.size.height;
+    CGFloat minX = safe.left + 10.0 + bw * 0.5;
+    CGFloat maxX = win.bounds.size.width - safe.right - 10.0 - bw * 0.5;
+    CGFloat minY = safe.top + 56.0 + bh * 0.5;
+    CGFloat maxY = win.bounds.size.height - safe.bottom - 76.0 - bh * 0.5;
+
+    CGPoint c = self.pillView.center;
+    c.x = MAX(minX, MIN(maxX, c.x + trans.x));
+    c.y = MAX(minY, MIN(maxY, c.y + trans.y));
+    self.pillView.center = c;
+
+    if (pan.state == UIGestureRecognizerStateEnded || pan.state == UIGestureRecognizerStateCancelled) {
+        // Snap gently to nearest horizontal edge
+        CGFloat snapX = (c.x < win.bounds.size.width * 0.5) ? minX : maxX;
+        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.3 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            self.pillView.center = CGPointMake(snapX, c.y);
+        } completion:nil];
+
+        LCMHModManager *mgr = [LCMHModManager sharedManager];
+        mgr.floatingButtonNormX = (maxX > minX) ? (double)((snapX - minX) / (maxX - minX)) : 1.0;
+        mgr.floatingButtonNormY = (maxY > minY) ? (double)((c.y - minY) / (maxY - minY)) : 0.72;
+        [mgr saveSettings];
+    }
+}
+
+- (void)syncVisibility {
+    if (!self.pillView) {
+        [self ensureMounted];
+        return;
+    }
+    UIWindow *win = [self activeHostWindow];
+    if (!win) return;
+    if (self.pillView.superview != win) {
+        [win addSubview:self.pillView];
+        self.attachedWindow = win;
+        [self applySavedPositionInWindow:win];
+    }
+    BOOL guestActive = [LCMHHostBridge isMultitaskGuestVisibleInWindow:win];
+    BOOL shouldHide = guestActive || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
+    self.pillView.hidden = shouldHide;
+    if (!shouldHide) {
+        [win bringSubviewToFront:self.pillView];
+    }
+}
+
+- (nullable UIViewController *)topMostViewControllerFrom:(nullable UIViewController *)root {
+    UIViewController *cur = root;
+    while (cur.presentedViewController != nil) {
+        cur = cur.presentedViewController;
+    }
+    return cur;
+}
+
+- (void)openModHubTapped {
+    UIWindow *win = [self activeHostWindow];
+    UIViewController *presenter = [self topMostViewControllerFrom:win.rootViewController];
+    if (!presenter) return;
+
+    LCMHHubViewController *hub = [LCMHHubViewController new];
+    __weak typeof(self) weakSelf = self;
+    hub.onRequestResetFloatingButton = ^{
+        LCMHModManager *mgr = [LCMHModManager sharedManager];
+        mgr.floatingButtonHidden = NO;
+        mgr.floatingButtonNormX = 1.0;
+        mgr.floatingButtonNormY = 0.72;
+        [mgr saveSettings];
+        UIWindow *w = [weakSelf activeHostWindow];
+        if (w) [weakSelf applySavedPositionInWindow:w];
+    };
+
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:hub];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        UISheetPresentationController *sheet = nav.sheetPresentationController;
+        sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
+        sheet.prefersGrabberVisible = YES;
+    }
+
+    self.hubPresented = YES;
+    self.pillView.hidden = YES;
+
+    [presenter presentViewController:nav animated:YES completion:nil];
+
+    // Monitor dismissal cleanly without swizzling
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self watchHubDismissal:nav];
+    });
+}
+
+- (void)watchHubDismissal:(UIViewController *)vc {
+    __weak typeof(self) weakSelf = self;
+    __weak UIViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!weakSelf) return;
+        if (!weakVC || weakVC.presentingViewController == nil) {
+            weakSelf.hubPresented = NO;
+            [weakSelf syncVisibility];
+        } else {
+            [weakSelf watchHubDismissal:weakVC];
+        }
+    });
+}
+
+@end
+
+__attribute__((constructor))
+static void LCMHBootstrap(void) {
+    @autoreleasepool {
+        if (![LCMHHostBridge isLiveContainerHostUI]) {
+            return;
+        }
+        LCMHLog(@"LCModHub v%@ (%@) initialized in LiveContainer %@ host UI",
+                LCMHVersionString, LCMHBuildCommit(), [LCMHHostBridge detectedLiveContainerVersion]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[LCMHFloatingEntryController sharedController] start];
+        });
+    }
+}

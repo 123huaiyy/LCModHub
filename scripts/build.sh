@@ -1,0 +1,72 @@
+#!/bin/bash
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$PROJECT_DIR"
+mkdir -p build dist logs
+
+VERSION="$(tr -d '[:space:]' < VERSION)"
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo 'dev')"
+OUTPUT="$PROJECT_DIR/build/LCModHub.dylib"
+
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+if [[ ! -d "$DEVELOPER_DIR" ]]; then
+  echo "ERROR: Full Xcode not found at $DEVELOPER_DIR"
+  exit 2
+fi
+
+echo "=== Toolchain ==="
+xcodebuild -version
+SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+echo "iPhoneOS SDK: $SDK_PATH"
+
+echo "=== Running host-side unit tests ==="
+bash "$PROJECT_DIR/scripts/run_host_tests.sh"
+
+echo "=== Compiling LCModHub.dylib (arm64-apple-ios15.0) ==="
+set -x
+xcrun --sdk iphoneos clang \
+  -target arm64-apple-ios15.0 \
+  -isysroot "$SDK_PATH" \
+  -dynamiclib \
+  -fobjc-arc \
+  -fblocks \
+  -O2 -g \
+  -Wall -Wextra \
+  -Wno-unused-parameter \
+  -Wno-deprecated-declarations \
+  -DLCMH_BUILD_COMMIT="@\"${COMMIT}\"" \
+  -framework Foundation \
+  -framework UIKit \
+  -framework QuartzCore \
+  -framework CoreGraphics \
+  -framework UniformTypeIdentifiers \
+  -framework WebKit \
+  -lz \
+  -install_name @rpath/LCModHub.dylib \
+  Sources/LCMHCommon.m \
+  Sources/LCMHZipArchive.m \
+  Sources/LCMHREEngineConverter.m \
+  Sources/LCMHHostBridge.m \
+  Sources/LCMHModManager.m \
+  Sources/LCMHNexusClient.m \
+  Sources/LCMHNexusWebDownloadVC.m \
+  Sources/LCMHNexusModDetailVC.m \
+  Sources/LCMHHubViewController.m \
+  Sources/LCMHEntry.m \
+  -o "$OUTPUT"
+set +x
+
+echo "=== Code signing & Mach-O verification ==="
+codesign --force --sign "${LCMH_SIGN_IDENTITY:--}" --timestamp=none "$OUTPUT"
+codesign --verify --strict --verbose=2 "$OUTPUT"
+file "$OUTPUT"
+xcrun lipo -archs "$OUTPUT"
+xcrun otool -L "$OUTPUT"
+python3 scripts/verify_macho.py "$OUTPUT"
+
+cp "$OUTPUT" "$PROJECT_DIR/dist/LCModHub.dylib"
+
+echo "=== Checksums ==="
+(cd "$PROJECT_DIR/dist" && shasum -a 256 LCModHub.dylib | tee SHA256SUMS.txt)
+echo "BUILD VERIFIED SUCCESSFULLY -> dist/LCModHub.dylib"

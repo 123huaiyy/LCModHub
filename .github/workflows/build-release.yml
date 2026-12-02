@@ -1,0 +1,87 @@
+name: Build and Release LCModHub
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect macOS & Xcode environment
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build, verify Mach-O, and run host unit tests
+        run: |
+          chmod +x scripts/build.sh scripts/run_host_tests.sh scripts/verify_macho.py
+          bash scripts/build.sh
+
+      - name: Upload verified build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCModHub-dist
+          path: |
+            dist/LCModHub.dylib
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          cat > dist/release_notes.md <<EOF
+          ## LCModHub ${TAG}（LiveContainer 通用 Mod 管理器 + N网工坊 + MHRise PC→Switch 自动转换器）
+
+          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（与 \`LCAnimeTheme.dylib\` 和原生 LiveContainer 100% 兼容共存，零方法交换，严格宿主守护，游戏内零性能开销）。
+
+          ### 核心功能
+          - **类创意工坊 · NexusMods (N网) 全站接入（支持 3000+ 款游戏）**：
+            - 基于 N网官方公开 GraphQL v2 接口，**无需 API Key** 即可按游戏分区浏览热门/最新/关键词搜索 Mod 与查看文件列表
+            - 自动识别 LiveContainer 内已安装游戏并绑定对应 N网分区（怪物猎人崛起、黑暗之魂重制版、消逝的光芒、暗黑地牢、边缘世界、杀戮尖塔 1/2、尼尔机械纪元、霍格沃茨之遗、星露谷物语等），并支持**全站搜任意游戏自定义绑定**
+            - **双下载模式**：免费账号点击下载直接弹出内置 N网浏览器（持久登录态，用户自行点击 Slow Download 后自动拦截接管下载并导入安装）；Premium 会员可在设置填写个人 API Key 一键直链下载
+          - **怪物猎人崛起 (MHRise / nxnative) 手机端 PC→Switch 自动转换器**：
+            - 自动解包 PC 版 Fluffy / 松散文件 Mod（\`natives/STM/...\` → \`natives/NSW/...\`）
+            - 纯 C 无损将 PC 线性 \`.tex.28\` 贴图转换为 Switch Tegra Block-Linear GOB 重排 \`.tex.28\`（支持 BC1/BC2/BC3/BC4/BC5/BC6H/BC7/RGBA8 及全 Mipmap 链）
+            - 自动将所有已启用的 Mod 按加载顺序合并打包为标准 RE Engine \`KPKA\` v4.0 \`.pak\` 补丁（\`Documents/mods/re_chunk_000.pak.patch_00X.pak\`，支持自定义槽位与加载顺序）
+            - 自动识别并合并 Switch 金手指（\`Documents/cheats/D2FD97779381FB9A.txt\`），诚实过滤并提示不兼容的 Windows \`REFramework\` / \`.lua\` / \`.dll\` 脚本
+          - **怪物猎人 GU (MHGURecomp) 与全游戏通用 Mod 管理**：
+            - MHGU 支持 \`Documents/data/mods/\` 下划线 \`_\` 前缀瞬时开关、Forge \`.nro\` 插件（\`nativeNX/plugins/\`）与金手指管理
+            - 通用游戏（暗黑地牢、边缘世界、杀戮尖塔 2、消逝的光芒、黑魂等）支持自定义目标目录、一键开关停用（无损回滚不污染原游戏文件）及本地 \`.zip\` / 已解压文件夹 / \`.pak\` / \`.nro\` / \`.txt\` 导入
+
+          ### 包含文件
+          - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 严格校验 + .tex.28/KPKA/ZIP 宿主单元测试全通过）
+          - \`SHA256SUMS.txt\`：SHA-256 校验和
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/LCModHub.dylib \
+              dist/SHA256SUMS.txt \
+              --clobber
+            gh release edit "$TAG" --notes-file dist/release_notes.md
+          else
+            gh release create "$TAG" \
+              dist/LCModHub.dylib \
+              dist/SHA256SUMS.txt \
+              --title "LCModHub ${TAG}" \
+              --notes-file dist/release_notes.md \
+              --latest
+          fi
