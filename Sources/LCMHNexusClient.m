@@ -167,7 +167,7 @@ didFinishDownloadingToURL:(NSURL *)location {
     return NO;
 }
 
-static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, nullable NSString *gameDomain, NSInteger gameId, LCMHWorkshopSource source) {
+static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable gameDomain, NSInteger gameId, LCMHWorkshopSource source) {
     if (adapter == LCMHModAdapterMHRise) return YES;
     NSString *d = (gameDomain ?: @"").lowercaseString;
     if ([d isEqualToString:@"monsterhunterrise"]) return YES;
