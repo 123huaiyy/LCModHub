@@ -3,14 +3,15 @@
 #import "../Sources/LCMHZipArchive.h"
 #import "../Sources/LCMHREEngineConverter.h"
 #import "../Sources/LCMHEventQuestUnlocker.h"
+#import "../Sources/LCMHNexusClient.h"
 #import <zlib.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static inline uint32_t t_rd32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
-static inline uint64_t t_rd64(const uint8_t *p) { return (uint64_t)t_rd32(p) | ((uint64_t)t_rd32(p + 4) << 32); }
 static inline uint16_t t_rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
 static inline void t_wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v & 0xFF); p[1] = (uint8_t)((v >> 8) & 0xFF); }
 static inline void t_wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v & 0xFF); p[1] = (uint8_t)((v >> 8) & 0xFF); p[2] = (uint8_t)((v >> 16) & 0xFF); p[3] = (uint8_t)((v >> 24) & 0xFF); }
@@ -87,18 +88,38 @@ static void TestUniversalArchives(NSURL *tmpDir) {
     assert(!LCMHIsSafeRelativePath(@"../escape.txt"));
     assert(!LCMHIsSafeRelativePath(@"/etc/passwd"));
     assert([LCMHNormalizeSafeRelativePath(@"natives\\STM\\a.tex.28") isEqualToString:@"natives/STM/a.tex.28"]);
+    assert([LCMHNormalizeSafeRelativePath(@"./Mod/./natives/STM/a.tex.28") isEqualToString:@"Mod/natives/STM/a.tex.28"]);
 
     NSURL *zipURL = [tmpDir URLByAppendingPathComponent:@"sample_mod.zip"];
     NSError *err = nil;
-    NSData *payload = [@"hello-lcmodhub-v1.1-archive-data-repeated-repeated" dataUsingEncoding:NSUTF8StringEncoding];
-    BOOL ok = [LCMHZipArchive createZipAtURL:zipURL fromEntries:@{@"natives/STM/test.txt": payload} error:&err];
+    NSData *payload = [@"hello-lcmodhub-v1.1.1-archive-data-repeated-repeated" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL ok = [LCMHZipArchive createZipAtURL:zipURL fromEntries:@{@"natives/STM/test.txt": payload, @"root_file.txt": payload} error:&err];
     assert(ok && err == nil);
-    NSURL *outZipDir = [tmpDir URLByAppendingPathComponent:@"out_zip"];
-    ok = [LCMHZipArchive extractArchiveAtURL:zipURL toDirectoryURL:outZipDir limits:nil progress:nil error:&err];
-    assert(ok && err == nil);
-    assert([[NSData dataWithContentsOfURL:[outZipDir URLByAppendingPathComponent:@"natives/STM/test.txt"]] isEqualToData:payload]);
 
-    // Test libarchive real .tar.gz extraction (exercises libarchive + zlib pipeline)
+    // Explicitly exercise BOTH /private/tmp/... AND symlinked /tmp/... (reproduces iOS /private/var vs /var trap!)
+    NSString *tag = [NSString stringWithFormat:@"lcmh_priv_test_%@", [NSUUID.UUID.UUIDString substringToIndex:8]];
+    NSURL *privateDest = [NSURL fileURLWithPath:[NSString stringWithFormat:@"/private/tmp/%@/zip_out", tag] isDirectory:YES];
+    NSURL *symlinkDest = [NSURL fileURLWithPath:[NSString stringWithFormat:@"/tmp/%@/zip_out_sym", tag] isDirectory:YES];
+    ok = [LCMHZipArchive extractArchiveAtURL:zipURL toDirectoryURL:privateDest limits:nil progress:nil error:&err];
+    assert(ok && err == nil);
+    assert([[NSData dataWithContentsOfURL:[privateDest URLByAppendingPathComponent:@"natives/STM/test.txt"]] isEqualToData:payload]);
+    assert([[NSData dataWithContentsOfURL:[privateDest URLByAppendingPathComponent:@"root_file.txt"]] isEqualToData:payload]);
+
+    ok = [LCMHZipArchive extractArchiveAtURL:zipURL toDirectoryURL:symlinkDest limits:nil progress:nil error:&err];
+    assert(ok && err == nil);
+    assert([[NSData dataWithContentsOfURL:[symlinkDest URLByAppendingPathComponent:@"natives/STM/test.txt"]] isEqualToData:payload]);
+
+    // Verify pre-existing symlink escape attack is STILL blocked!
+    NSURL *escapeDest = [tmpDir URLByAppendingPathComponent:@"escape_test" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:escapeDest withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *outsideDir = [tmpDir URLByAppendingPathComponent:@"outside_victim" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:outsideDir withIntermediateDirectories:YES attributes:nil error:nil];
+    assert(symlink(outsideDir.path.fileSystemRepresentation, [escapeDest URLByAppendingPathComponent:@"natives"].path.fileSystemRepresentation) == 0);
+    NSError *escErr = nil;
+    ok = [LCMHZipArchive extractArchiveAtURL:zipURL toDirectoryURL:escapeDest limits:nil progress:nil error:&escErr];
+    assert(!ok && escErr != nil && escErr.code == LCMHZipErrorUnsafePath);
+
+    // Test libarchive real .tar.gz extraction into /private/tmp/... (exercises libarchive + zlib + realpath pipeline)
     NSURL *tarSrcDir = [tmpDir URLByAppendingPathComponent:@"tar_src" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:[tarSrcDir URLByAppendingPathComponent:@"sub"] withIntermediateDirectories:YES attributes:nil error:nil];
     [payload writeToURL:[tarSrcDir URLByAppendingPathComponent:@"sub/hello.txt"] atomically:YES];
@@ -106,11 +127,12 @@ static void TestUniversalArchives(NSURL *tmpDir) {
     NSString *cmd = [NSString stringWithFormat:@"tar -czf '%@' -C '%@' sub/hello.txt", tgzURL.path, tarSrcDir.path];
     assert(system(cmd.UTF8String) == 0);
     assert(LCMHDetectArchiveFormatAtURL(tgzURL) == LCMHArchiveFormatTAR);
-    NSURL *outTgzDir = [tmpDir URLByAppendingPathComponent:@"out_tgz"];
+    NSURL *outTgzDir = [NSURL fileURLWithPath:[NSString stringWithFormat:@"/private/tmp/%@/tgz_out", tag] isDirectory:YES];
     ok = [LCMHZipArchive extractArchiveAtURL:tgzURL toDirectoryURL:outTgzDir limits:nil progress:nil error:&err];
     assert(ok && err == nil);
     assert([[NSData dataWithContentsOfURL:[outTgzDir URLByAppendingPathComponent:@"sub/hello.txt"]] isEqualToData:payload]);
-    printf("  [PASS] Universal libarchive+liblzma extractor (ZIP + TAR.GZ + path safety)\n");
+    [NSFileManager.defaultManager removeItemAtPath:[NSString stringWithFormat:@"/private/tmp/%@", tag] error:nil];
+    printf("  [PASS] Universal libarchive+liblzma extractor (/private/tmp + /tmp symlink + symlink-escape guard)\n");
 }
 
 static void TestKPKAAndMHRisePipeline(NSURL *tmpDir) {
@@ -240,15 +262,153 @@ static void TestMHRiseDSSSEventMerger(void) {
     printf("  [PASS] MHRise Switch DSSS v2 SavePayload non-destructive Event Quest merge & Murmur3 verify\n");
 }
 
+static void TestCompatibilityEngine(void) {
+    // 1. MHRise: FirstNatives-only requirement -> Yellow (bypassable via PAK), NOT red!
+    LCMHNexusModItem *m1 = [LCMHNexusModItem new];
+    m1.source = LCMHWorkshopSourceNexus;
+    m1.gameId = 4095;
+    m1.gameDomain = @"monsterhunterrise";
+    m1.name = @"Silver Knight Layered Armor";
+    m1.summary = @"Replaces Kamura armor mesh and textures.";
+    m1.categoryName = @"Armour";
+    m1.requiredModNames = @[@"FirstNatives - Native Mod Loader"];
+    [LCMHNexusClient evaluateCompatibilityForMod:m1 targetAdapter:LCMHModAdapterMHRise];
+    assert(m1.compatLevel == LCMHCompatNeedsCheck);
+    assert([m1.compatBadgeText containsString:@"转PAK绕过"]);
+
+    // 2. MHRise: FirstNatives + REFramework -> STILL Red!
+    LCMHNexusModItem *m2 = [LCMHNexusModItem new];
+    m2.source = LCMHWorkshopSourceNexus;
+    m2.gameId = 4095;
+    m2.gameDomain = @"monsterhunterrise";
+    m2.name = @"Custom Skill Overlay";
+    m2.categoryName = @"User Interface";
+    m2.requiredModNames = @[@"FirstNatives", @"REFramework"];
+    [LCMHNexusClient evaluateCompatibilityForMod:m2 targetAdapter:LCMHModAdapterMHRise];
+    assert(m2.compatLevel == LCMHCompatIncompatible);
+
+    // 3. MHRise: FirstNatives tool itself (category Utilities) -> STILL Red!
+    LCMHNexusModItem *m3 = [LCMHNexusModItem new];
+    m3.source = LCMHWorkshopSourceNexus;
+    m3.gameId = 4095;
+    m3.gameDomain = @"monsterhunterrise";
+    m3.name = @"FirstNatives";
+    m3.categoryName = @"Utilities";
+    [LCMHNexusClient evaluateCompatibilityForMod:m3 targetAdapter:LCMHModAdapterMHRise];
+    assert(m3.compatLevel == LCMHCompatIncompatible);
+
+    // 4. MHRise: Armor mod mentioning FirstNatives in summary -> Yellow (bypassable via PAK)!
+    LCMHNexusModItem *m4 = [LCMHNexusModItem new];
+    m4.source = LCMHWorkshopSourceNexus;
+    m4.gameId = 4095;
+    m4.gameDomain = @"monsterhunterrise";
+    m4.name = @"Great Sword Retexture";
+    m4.summary = @"Install with Fluffy or FirstNatives.";
+    m4.categoryName = @"Weapons";
+    [LCMHNexusClient evaluateCompatibilityForMod:m4 targetAdapter:LCMHModAdapterMHRise];
+    assert(m4.compatLevel == LCMHCompatNeedsCheck);
+    assert([m4.compatBadgeText containsString:@"转PAK绕过"]);
+
+    // 5. RimWorld: Requires Harmony -> Yellow C# Managed (NOT red!)
+    LCMHNexusModItem *rw = [LCMHNexusModItem new];
+    rw.source = LCMHWorkshopSourceNexus;
+    rw.gameId = 424;
+    rw.gameDomain = @"rimworld";
+    rw.name = @"Combat Extended";
+    rw.summary = @"Overhauls combat mechanics using Harmony patches.";
+    rw.categoryName = @"Gameplay";
+    rw.requiredModNames = @[@"Harmony"];
+    [LCMHNexusClient evaluateCompatibilityForMod:rw targetAdapter:LCMHModAdapterGenericFolder];
+    assert(rw.compatLevel == LCMHCompatNeedsCheck);
+    assert([rw.compatBadgeText containsString:@"C#托管"]);
+
+    // 6. Slay the Spire II: Mentions .dll + Harmony -> Yellow C# Managed (NOT red!)
+    LCMHNexusModItem *sts2 = [LCMHNexusModItem new];
+    sts2.source = LCMHWorkshopSourceNexus;
+    sts2.gameId = 8916;
+    sts2.gameDomain = @"slaythespire2";
+    sts2.name = @"New Spire Character Pack";
+    sts2.summary = @"Includes custom .dll assembly and Godot .pck resources.";
+    sts2.categoryName = @"Characters";
+    [LCMHNexusClient evaluateCompatibilityForMod:sts2 targetAdapter:LCMHModAdapterGenericFolder];
+    assert(sts2.compatLevel == LCMHCompatNeedsCheck);
+    assert([sts2.compatBadgeText containsString:@"C#托管"]);
+
+    // 7. Stardew Valley: Requires SMAPI + Harmony -> Yellow C# Managed (NOT red!)
+    LCMHNexusModItem *sdv = [LCMHNexusModItem new];
+    sdv.source = LCMHWorkshopSourceNexus;
+    sdv.gameId = 1303;
+    sdv.gameDomain = @"stardewvalley";
+    sdv.name = @"Automate";
+    sdv.summary = @"SMAPI C# mod with .dll.";
+    sdv.requiredModNames = @[@"SMAPI", @"Harmony"];
+    [LCMHNexusClient evaluateCompatibilityForMod:sdv targetAdapter:LCMHModAdapterGenericFolder];
+    assert(sdv.compatLevel == LCMHCompatNeedsCheck);
+
+    // 8. C# game Trainer / .exe -> STILL Red!
+    LCMHNexusModItem *badCSharp = [LCMHNexusModItem new];
+    badCSharp.source = LCMHWorkshopSourceNexus;
+    badCSharp.gameId = 424;
+    badCSharp.gameDomain = @"rimworld";
+    badCSharp.name = @"RimWorld Infinite Silver Trainer";
+    badCSharp.summary = @"Windows .exe memory trainer.";
+    [LCMHNexusClient evaluateCompatibilityForMod:badCSharp targetAdapter:LCMHModAdapterGenericFolder];
+    assert(badCSharp.compatLevel == LCMHCompatIncompatible);
+
+    // 9. Non-C# native game requiring Harmony / .dll -> STILL Red!
+    LCMHNexusModItem *nativeDll = [LCMHNexusModItem new];
+    nativeDll.source = LCMHWorkshopSourceNexus;
+    nativeDll.gameId = 2432;
+    nativeDll.gameDomain = @"darksoulsremastered";
+    nativeDll.name = @"DSR Custom Hook";
+    nativeDll.summary = @"Drop custom .dll into game directory.";
+    [LCMHNexusClient evaluateCompatibilityForMod:nativeDll targetAdapter:LCMHModAdapterSwitchOverlay];
+    assert(nativeDll.compatLevel == LCMHCompatIncompatible);
+
+    // 10. File-level compatibility checks
+    LCMHNexusModFile *fCSharpDll = [LCMHNexusModFile new];
+    fCSharpDll.name = @"MyMod.dll";
+    fCSharpDll.uri = @"MyMod.dll";
+    [LCMHNexusClient evaluateCompatibilityForFile:fCSharpDll targetAdapter:LCMHModAdapterGenericFolder gameDomain:@"slaythespire2" gameId:8916 source:LCMHWorkshopSourceNexus];
+    assert(fCSharpDll.fileCompatLevel == LCMHCompatNeedsCheck);
+
+    LCMHNexusModFile *fSts2Pck = [LCMHNexusModFile new];
+    fSts2Pck.name = @"HeroAssets.pck";
+    fSts2Pck.uri = @"HeroAssets.pck";
+    [LCMHNexusClient evaluateCompatibilityForFile:fSts2Pck targetAdapter:LCMHModAdapterGenericFolder gameDomain:@"slaythespire2" gameId:8916 source:LCMHWorkshopSourceNexus];
+    assert(fSts2Pck.fileCompatLevel == LCMHCompatLikelyCompatible);
+
+    LCMHNexusModFile *fLuau = [LCMHNexusModFile new];
+    fLuau.name = @"Luau Festival Overhaul";
+    fLuau.uri = @"Luau_Overhaul.zip";
+    [LCMHNexusClient evaluateCompatibilityForFile:fLuau targetAdapter:LCMHModAdapterGenericFolder gameDomain:@"stardewvalley" gameId:1303 source:LCMHWorkshopSourceNexus];
+    assert(fLuau.fileCompatLevel == LCMHCompatLikelyCompatible);
+
+    LCMHNexusModFile *fNativeDll = [LCMHNexusModFile new];
+    fNativeDll.name = @"d3d11.dll";
+    fNativeDll.uri = @"d3d11.dll";
+    [LCMHNexusClient evaluateCompatibilityForFile:fNativeDll targetAdapter:LCMHModAdapterMHRise gameDomain:@"monsterhunterrise" gameId:4095 source:LCMHWorkshopSourceNexus];
+    assert(fNativeDll.fileCompatLevel == LCMHCompatIncompatible);
+
+    LCMHNexusModFile *fRiseFN = [LCMHNexusModFile new];
+    fRiseFN.name = @"Armor Pack (FirstNatives Loose)";
+    fRiseFN.uri = @"Armor_FirstNatives.zip";
+    [LCMHNexusClient evaluateCompatibilityForFile:fRiseFN targetAdapter:LCMHModAdapterMHRise gameDomain:@"monsterhunterrise" gameId:4095 source:LCMHWorkshopSourceNexus];
+    assert(fRiseFN.fileCompatLevel == LCMHCompatNeedsCheck);
+
+    printf("  [PASS] Smart Compatibility Engine (FirstNatives PAK bypass + C# Harmony/.dll relaxation + Luau safe)\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.1.0 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.1.1 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
         [NSFileManager.defaultManager createDirectoryAtURL:tmpDir withIntermediateDirectories:YES attributes:nil error:nil];
 
         TestUniversalArchives(tmpDir);
+        TestCompatibilityEngine();
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -258,7 +418,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.1.0 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.1.1 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

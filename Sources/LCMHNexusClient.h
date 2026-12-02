@@ -1,5 +1,8 @@
 #import <Foundation/Foundation.h>
+#import <TargetConditionals.h>
+#if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
+#endif
 #import "LCMHHostBridge.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -85,6 +88,7 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
 
 - (void)fetchFilesForModId:(NSInteger)modId
                     gameId:(NSInteger)gameId
+                gameDomain:(nullable NSString *)gameDomain
              targetAdapter:(LCMHModAdapterType)adapter
                 completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files, NSError * _Nullable error))completion;
 
@@ -108,6 +112,8 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
                                                NSError * _Nullable error))completion;
 
 - (void)fetchGameBananaFilesForModId:(NSInteger)gbModId
+                              gameId:(NSInteger)gbGameId
+                          gameDomain:(nullable NSString *)gameDomain
                        targetAdapter:(LCMHModAdapterType)adapter
                           completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable files,
                                                NSString * _Nullable fullSummary,
@@ -119,12 +125,24 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
                                          progress:(nullable void (^)(double fraction, int64_t written, int64_t total))progress
                                        completion:(void (^)(NSURL * _Nullable localFileURL, NSError * _Nullable error))completion;
 
+#if TARGET_OS_IPHONE
 - (void)loadThumbnailURL:(nullable NSString *)urlString
               completion:(void (^)(UIImage * _Nullable image))completion;
 - (void)purgeThumbnailCache;
+#endif
 
-/// Evaluates compatibility for any mod across MHRise / MHGU / Switch / Generic iOS ports.
+/// Returns YES for .NET / Mono / Godot C# games whose iOS JIT ports can execute cross-platform managed CIL .dll assemblies (RimWorld, Slay the Spire II, Stardew Valley, Hollow Knight).
++ (BOOL)isManagedCSharpGameDomain:(nullable NSString *)gameDomain
+                           gameId:(NSInteger)gameId
+                           source:(LCMHWorkshopSource)source;
+
+/// Evaluates compatibility for any mod across MHRise / MHGU / Switch / C# Managed / Generic iOS ports.
 + (void)evaluateCompatibilityForMod:(LCMHNexusModItem *)mod targetAdapter:(LCMHModAdapterType)adapter;
++ (void)evaluateCompatibilityForFile:(LCMHNexusModFile *)file
+                       targetAdapter:(LCMHModAdapterType)adapter
+                          gameDomain:(nullable NSString *)gameDomain
+                              gameId:(NSInteger)gameId
+                              source:(LCMHWorkshopSource)source;
 + (void)evaluateCompatibilityForFile:(LCMHNexusModFile *)file targetAdapter:(LCMHModAdapterType)adapter;
 
 @end

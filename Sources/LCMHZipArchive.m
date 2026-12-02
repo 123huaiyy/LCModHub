@@ -178,7 +178,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
         if (error) *error = dirErr ?: LCMHZipMakeError(LCMHZipErrorIOFailed, @"无法创建解压目标目录");
         return NO;
     }
-    NSString *canonicalRoot = destDir.URLByStandardizingPath.path;
+    NSString *canonicalRoot = LCMHCanonicalExistingPath(destDir);
     NSString *canonicalPrefix = [canonicalRoot hasSuffix:@"/"] ? canonicalRoot : [canonicalRoot stringByAppendingString:@"/"];
 
     struct archive *a = archive_read_new();
@@ -252,7 +252,8 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
         }
 
         NSString *slashName = [decodedName stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
-        if ([slashName hasPrefix:@"__MACOSX/"] || [slashName.lastPathComponent isEqualToString:@".DS_Store"] || [slashName hasSuffix:@"/"]) {
+        if ([slashName hasPrefix:@"__MACOSX/"] || [slashName.lastPathComponent isEqualToString:@".DS_Store"] ||
+            [slashName hasSuffix:@"/"] || [slashName isEqualToString:@"."]) {
             archive_read_data_skip(a);
             continue;
         }
@@ -264,15 +265,22 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             return NO;
         }
 
-        NSURL *target = [destDir URLByAppendingPathComponent:safeRel].URLByStandardizingPath;
-        if (![target.path hasPrefix:canonicalPrefix]) {
+        NSString *targetPath = [canonicalPrefix stringByAppendingString:safeRel];
+        NSString *parentPath = targetPath.stringByDeletingLastPathComponent;
+        if (![fm createDirectoryAtPath:parentPath withIntermediateDirectories:YES attributes:nil error:nil]) {
+            archive_read_free(a);
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, [NSString stringWithFormat:@"无法创建输出目录：%@", safeRel]);
+            return NO;
+        }
+        NSString *resolvedParent = LCMHCanonicalExistingPath([NSURL fileURLWithPath:parentPath isDirectory:YES]);
+        if (!([resolvedParent isEqualToString:canonicalRoot] || [resolvedParent hasPrefix:canonicalPrefix])) {
             archive_read_free(a);
             if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"解压路径逃逸保护触发");
             return NO;
         }
 
-        [fm createDirectoryAtURL:target.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        FILE *fp = fopen(target.path.fileSystemRepresentation, "wb");
+        NSURL *target = [NSURL fileURLWithPath:targetPath isDirectory:NO];
+        FILE *fp = fopen(targetPath.fileSystemRepresentation, "wb");
         if (!fp) {
             archive_read_free(a);
             if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, [NSString stringWithFormat:@"无法写入文件：%@", safeRel]);
@@ -443,7 +451,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
         if (error) *error = dirErr ?: LCMHZipMakeError(LCMHZipErrorIOFailed, @"无法创建解压目标目录");
         return NO;
     }
-    NSString *canonicalRoot = destDir.URLByStandardizingPath.path;
+    NSString *canonicalRoot = LCMHCanonicalExistingPath(destDir);
     NSString *canonicalPrefix = [canonicalRoot hasSuffix:@"/"] ? canonicalRoot : [canonicalRoot stringByAppendingString:@"/"];
 
     uint64_t runningUncompressed = 0;
@@ -499,7 +507,7 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
 
         NSString *slashName = [rawName stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
         if ([slashName hasPrefix:@"__MACOSX/"] || [slashName.lastPathComponent isEqualToString:@".DS_Store"] ||
-            [slashName hasSuffix:@"/"]) {
+            [slashName hasSuffix:@"/"] || [slashName isEqualToString:@"."]) {
             if (progress) progress((NSUInteger)(i + 1), (NSUInteger)totalEntries);
             continue;
         }
@@ -537,14 +545,20 @@ static NSData * _Nullable LCMHDeflateRaw(NSData *input, BOOL *didCompressOut) {
             return NO;
         }
 
-        NSURL *target = [destDir URLByAppendingPathComponent:safeRel].URLByStandardizingPath;
-        if (![target.path hasPrefix:canonicalPrefix]) {
+        NSString *targetPath = [canonicalPrefix stringByAppendingString:safeRel];
+        NSString *parentPath = targetPath.stringByDeletingLastPathComponent;
+        if (![fm createDirectoryAtPath:parentPath withIntermediateDirectories:YES attributes:nil error:nil]) {
+            if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, [NSString stringWithFormat:@"无法创建输出目录：%@", safeRel]);
+            return NO;
+        }
+        NSString *resolvedParent = LCMHCanonicalExistingPath([NSURL fileURLWithPath:parentPath isDirectory:YES]);
+        if (!([resolvedParent isEqualToString:canonicalRoot] || [resolvedParent hasPrefix:canonicalPrefix])) {
             if (error) *error = LCMHZipMakeError(LCMHZipErrorUnsafePath, @"输出路径逃逸保护触发");
             return NO;
         }
-        [fm createDirectoryAtURL:target.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
 
-        FILE *fp = fopen(target.path.fileSystemRepresentation, "wb");
+        NSURL *target = [NSURL fileURLWithPath:targetPath isDirectory:NO];
+        FILE *fp = fopen(targetPath.fileSystemRepresentation, "wb");
         if (!fp) {
             if (error) *error = LCMHZipMakeError(LCMHZipErrorIOFailed, [NSString stringWithFormat:@"无法写入文件：%@", safeRel]);
             return NO;

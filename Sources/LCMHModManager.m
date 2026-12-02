@@ -610,7 +610,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         return NO;
     }
 
-    NSString *srcRoot = stagedPayload.URLByStandardizingPath.path;
+    NSString *srcRoot = LCMHCanonicalExistingPath(stagedPayload);
     NSString *srcPrefix = [srcRoot hasSuffix:@"/"] ? srcRoot : [srcRoot stringByAppendingString:@"/"];
     NSMutableArray<NSString *> *deployed = [NSMutableArray array];
 
@@ -622,7 +622,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         NSNumber *isReg = nil;
         [fileURL getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
         if (!isReg.boolValue) continue;
-        NSString *full = fileURL.URLByStandardizingPath.path;
+        NSString *full = LCMHCanonicalExistingPath(fileURL);
         if (![full hasPrefix:srcPrefix]) continue;
         NSString *rel = LCMHNormalizeSafeRelativePath([full substringFromIndex:srcPrefix.length]);
         if (!rel) continue;
@@ -781,14 +781,14 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                                           includingPropertiesForKeys:@[NSURLIsRegularFileKey]
                                                              options:NSDirectoryEnumerationSkipsHiddenFiles
                                                         errorHandler:nil];
-            NSString *basePath = unwrapped.URLByStandardizingPath.path;
+            NSString *basePath = LCMHCanonicalExistingPath(unwrapped);
             NSString *basePrefix = [basePath hasSuffix:@"/"] ? basePath : [basePath stringByAppendingString:@"/"];
 
             for (NSURL *u in en) {
                 NSNumber *isReg = nil;
                 [u getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
                 if (!isReg.boolValue) continue;
-                NSString *full = u.URLByStandardizingPath.path;
+                NSString *full = LCMHCanonicalExistingPath(u);
                 if (![full hasPrefix:basePrefix]) continue;
                 NSString *rel = LCMHNormalizeSafeRelativePath([full substringFromIndex:basePrefix.length]);
                 if (!rel) continue;

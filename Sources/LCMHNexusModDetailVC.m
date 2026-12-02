@@ -179,6 +179,8 @@
 
     if (self.modItem.source == LCMHWorkshopSourceGameBanana) {
         [[LCMHNexusClient sharedClient] fetchGameBananaFilesForModId:self.modItem.modId
+                                                              gameId:self.modItem.gameId
+                                                          gameDomain:self.modItem.gameDomain
                                                        targetAdapter:ad
                                                           completion:^(NSArray<LCMHNexusModFile *> *files, NSString *fullSummary, NSError *error) {
             weakSelf.loadingFiles = NO;
@@ -189,6 +191,7 @@
     } else {
         [[LCMHNexusClient sharedClient] fetchFilesForModId:self.modItem.modId
                                                     gameId:self.modItem.gameId
+                                                gameDomain:self.modItem.gameDomain
                                              targetAdapter:ad
                                                 completion:^(NSArray<LCMHNexusModFile *> *files, NSError *error) {
             weakSelf.loadingFiles = NO;
@@ -217,8 +220,11 @@
 
 - (void)confirmAndDownloadFile:(LCMHNexusModFile *)file {
     if (self.modItem.compatLevel == LCMHCompatIncompatible || file.fileCompatLevel == LCMHCompatIncompatible) {
+        NSString *reason = (self.modItem.compatLevel == LCMHCompatIncompatible)
+            ? self.modItem.compatReason
+            : (file.fileCompatNote.length ? file.fileCompatNote : self.modItem.compatReason);
         UIAlertController *warn = [UIAlertController alertControllerWithTitle:@"⚠️ 检测到该 Mod 大概率不兼容 iOS"
-                                                                      message:[NSString stringWithFormat:@"%@\n\n仍要强制下载尝试吗？", self.modItem.compatReason]
+                                                                      message:[NSString stringWithFormat:@"%@\n\n仍要强制下载尝试吗？", reason ?: @""]
                                                                preferredStyle:UIAlertControllerStyleAlert];
         __weak typeof(self) weakSelf = self;
         [warn addAction:[UIAlertAction actionWithTitle:@"取消（推荐）" style:UIAlertActionStyleCancel handler:nil]];
@@ -423,7 +429,9 @@
     NSString *ver = f.version.length ? f.version : f.category;
     NSString *sz = f.sizeInBytes > 0 ? LCMHFormatBytes(f.sizeInBytes) : @"大小未知";
     cell.detailTextLabel.numberOfLines = 2;
-    cell.detailTextLabel.textColor = (f.fileCompatLevel == LCMHCompatIncompatible) ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
+    cell.detailTextLabel.textColor = (f.fileCompatLevel == LCMHCompatIncompatible) ? UIColor.systemRedColor
+                                   : (f.fileCompatLevel == LCMHCompatNeedsCheck) ? UIColor.systemOrangeColor
+                                   : UIColor.secondaryLabelColor;
     cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %@", ver, sz, f.fileCompatNote ?: @""];
 
     UIImageView *dlIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"]];

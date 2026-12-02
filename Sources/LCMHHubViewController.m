@@ -45,6 +45,8 @@
         self.badgeLabel.layer.cornerRadius = 8;
         self.badgeLabel.layer.masksToBounds = YES;
         self.badgeLabel.textAlignment = NSTextAlignmentCenter;
+        self.badgeLabel.adjustsFontSizeToFitWidth = YES;
+        self.badgeLabel.minimumScaleFactor = 0.78;
         [self.contentView addSubview:self.badgeLabel];
 
         self.titleLabel = [UILabel new];
@@ -69,6 +71,7 @@
 
             [self.badgeLabel.topAnchor constraintEqualToAnchor:self.coverView.topAnchor constant:6],
             [self.badgeLabel.leadingAnchor constraintEqualToAnchor:self.coverView.leadingAnchor constant:6],
+            [self.badgeLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.coverView.trailingAnchor constant:-6],
             [self.badgeLabel.heightAnchor constraintEqualToConstant:19],
 
             [self.titleLabel.topAnchor constraintEqualToAnchor:self.coverView.bottomAnchor constant:8],

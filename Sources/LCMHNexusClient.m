@@ -95,7 +95,9 @@ didFinishDownloadingToURL:(NSURL *)location {
 
 @interface LCMHNexusClient ()
 @property (nonatomic, strong) NSURLSession *apiSession;
+#if TARGET_OS_IPHONE
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *thumbCache;
+#endif
 @end
 
 @implementation LCMHNexusClient
@@ -121,14 +123,58 @@ didFinishDownloadingToURL:(NSURL *)location {
         };
         _apiSession = [NSURLSession sessionWithConfiguration:cfg];
 
+#if TARGET_OS_IPHONE
         _thumbCache = [NSCache new];
         _thumbCache.countLimit = 100;
         _thumbCache.totalCostLimit = 24 * 1024 * 1024;
+#endif
     }
     return self;
 }
 
 #pragma mark - 3-Tier Smart Compatibility Engine
+
++ (BOOL)isManagedCSharpGameDomain:(nullable NSString *)gameDomain
+                           gameId:(NSInteger)gameId
+                           source:(LCMHWorkshopSource)source {
+    NSString *d = (gameDomain ?: @"").lowercaseString;
+    if (source == LCMHWorkshopSourceGameBanana) {
+        // 6129 = Stardew Valley, 6136 = Hollow Knight
+        if (gameId == 6129 || gameId == 6136 ||
+            [d isEqualToString:@"6129"] || [d isEqualToString:@"6136"]) {
+            return YES;
+        }
+    } else {
+        // Verified NexusMods IDs: 424 = RimWorld, 8916 = Slay The Spire II,
+        // 1303 = Stardew Valley, 2490 = Hollow Knight
+        if (gameId == 424 || gameId == 8916 || gameId == 1303 || gameId == 2490) {
+            return YES;
+        }
+    }
+    NSArray<NSString *> *csharpDomains = @[
+        @"rimworld",
+        @"slaythespire2",
+        @"slaythespireii",
+        @"stardewvalley",
+        @"hollowknight",
+        @"hollowknightsilksong"
+    ];
+    for (NSString *dom in csharpDomains) {
+        if ([d isEqualToString:dom] || [d containsString:dom]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, nullable NSString *gameDomain, NSInteger gameId, LCMHWorkshopSource source) {
+    if (adapter == LCMHModAdapterMHRise) return YES;
+    NSString *d = (gameDomain ?: @"").lowercaseString;
+    if ([d isEqualToString:@"monsterhunterrise"]) return YES;
+    if (source == LCMHWorkshopSourceNexus && gameId == 4095) return YES;
+    if (source == LCMHWorkshopSourceGameBanana && gameId == 8898) return YES;
+    return NO;
+}
 
 + (void)evaluateCompatibilityForMod:(LCMHNexusModItem *)mod targetAdapter:(LCMHModAdapterType)adapter {
     NSString *title = (mod.name ?: @"").lowercaseString;
@@ -136,39 +182,86 @@ didFinishDownloadingToURL:(NSURL *)location {
     NSString *cat = (mod.categoryName ?: @"").lowercaseString;
     NSString *combined = [NSString stringWithFormat:@"%@ %@ %@", title, summary, cat];
 
+    BOOL isManagedCSharp = [self isManagedCSharpGameDomain:mod.gameDomain gameId:mod.gameId source:mod.source];
+    BOOL isMHRise = LCMHIsMHRiseTarget(adapter, mod.gameDomain, mod.gameId, mod.source);
+
     // 1. Check explicit NexusMods required mods FIRST (highest accuracy!)
-    NSArray<NSString *> *incompatibleReqs = @[
-        @"reframework", @"firstnatives", @"quest editor", @"script extender", @"skse", @"f4se", @"sfse",
+    NSArray<NSString *> *firstNativesNeedles = @[@"firstnatives", @"first natives", @"loose file loader"];
+    NSArray<NSString *> *managedCSharpReqNeedles = @[@"harmony", @"hugslib", @"smapi", @"baselib"];
+    NSArray<NSString *> *hardIncompatibleReqs = @[
+        @"reframework", @"quest editor", @"script extender", @"skse", @"f4se", @"sfse",
         @"obse", @"nvse", @"bepinex", @"melonloader", @"ue4ss", @"red4ext", @"cyber engine tweaks",
         @"special k", @"reshade", @"stracker", @"dinput8", @"script hook", @"dll loader", @"asi loader",
-        @"modthespire", @"basemod", @"harmony", @"native mod loader", @"direct2d", @"mhr overlay"
+        @"modthespire", @"basemod", @"native mod loader", @"direct2d", @"mhr overlay"
     ];
-    NSMutableArray<NSString *> *hitReqs = [NSMutableArray array];
+
+    NSMutableArray<NSString *> *hitHardReqs = [NSMutableArray array];
+    NSMutableArray<NSString *> *hitFirstNativesReqs = [NSMutableArray array];
+    NSMutableArray<NSString *> *hitManagedCSharpReqs = [NSMutableArray array];
+
     for (NSString *req in mod.requiredModNames) {
         NSString *rl = req.lowercaseString;
-        for (NSString *bad in incompatibleReqs) {
+
+        // FirstNatives on MHRise: PC loose-file loader only -> bypassable via Switch KPKA .pak conversion!
+        BOOL matchedFirstNatives = NO;
+        if (isMHRise) {
+            for (NSString *fn in firstNativesNeedles) {
+                if ([rl containsString:fn]) {
+                    [hitFirstNativesReqs addObject:req];
+                    matchedFirstNatives = YES;
+                    break;
+                }
+            }
+        }
+        if (matchedFirstNatives) continue;
+
+        // Harmony / SMAPI / HugsLib / BaseLib on C#/.NET managed games -> NOT a Windows x64 native DLL!
+        BOOL matchedManagedCSharp = NO;
+        if (isManagedCSharp) {
+            for (NSString *cs in managedCSharpReqNeedles) {
+                if ([rl containsString:cs]) {
+                    [hitManagedCSharpReqs addObject:req];
+                    matchedManagedCSharp = YES;
+                    break;
+                }
+            }
+        }
+        if (matchedManagedCSharp) continue;
+
+        BOOL matchedHard = NO;
+        for (NSString *bad in hardIncompatibleReqs) {
             if ([rl containsString:bad]) {
-                [hitReqs addObject:req];
+                [hitHardReqs addObject:req];
+                matchedHard = YES;
                 break;
             }
         }
+        if (!matchedHard && !isMHRise && ([rl containsString:@"firstnatives"] || [rl containsString:@"first natives"])) {
+            [hitHardReqs addObject:req];
+            matchedHard = YES;
+        }
+        if (!matchedHard && !isManagedCSharp && [rl containsString:@"harmony"]) {
+            [hitHardReqs addObject:req];
+        }
     }
-    if (hitReqs.count > 0) {
+
+    if (hitHardReqs.count > 0) {
         mod.compatLevel = LCMHCompatIncompatible;
         mod.compatBadgeText = @"🔴 不可用";
         mod.compatReason = [NSString stringWithFormat:@"检测到 Windows PC 专属前置依赖：%@（iOS 无法加载 x64 DLL/脚本框架）。",
-                            [hitReqs componentsJoinedByString:@"、"]];
+                            [hitHardReqs componentsJoinedByString:@"、"]];
         return;
     }
 
     // 2. Check explicit PC-only injectors / trainers / cheat tables in title/summary/category
     NSArray<NSString *> *hardPCKeywords = @[
-        @"reframework", @"ref script", @"lua script", @".lua", @"dinput8", @".dll", @"trainer",
+        @"reframework", @"ref script", @"lua script", @".lua", @"dinput8", @"trainer",
         @"cheat table", @"cheat engine", @".ct ", @"reshade", @"enb preset", @"enb series",
         @"bepinex", @"melonloader", @"ue4ss", @"skse", @"f4se", @"red4ext", @"special k",
         @"fps unlocker", @"ultrawide fix", @"dlss", @"fsr 3", @"fsr3", @"direct2d",
         @"dps meter", @"damage meter", @"health bar overlay", @"auto-dango", @"auto dango",
-        @"charm editor", @"item box editor", @"save editor", @"vortex extension", @"fluffy mod manager"
+        @"charm editor", @"item box editor", @"save editor", @"vortex extension", @"fluffy mod manager",
+        @".exe", @".asi", @".msi"
     ];
     for (NSString *kw in hardPCKeywords) {
         if ([combined containsString:kw]) {
@@ -183,21 +276,74 @@ didFinishDownloadingToURL:(NSURL *)location {
         }
     }
 
+    // For non-C# native games, .dll remains a strong Windows-only signal; for C#/.NET games it is relaxed below.
+    NSString *managedCSharpKeywordHit = nil;
+    if ([combined containsString:@".dll"]) {
+        if (!isManagedCSharp) {
+            mod.compatLevel = LCMHCompatIncompatible;
+            mod.compatBadgeText = @"🔴 不可用";
+            mod.compatReason = @"命中 Windows PC 专属工具/脚本特征（\".dll\"），iOS 端无法执行 x64 DLL/Lua/修改器。";
+            return;
+        }
+        managedCSharpKeywordHit = @".dll";
+    } else if (isManagedCSharp) {
+        for (NSString *csKw in @[@"harmony", @"smapi", @"baselib", @"hugslib"]) {
+            if ([combined containsString:csKw]) {
+                managedCSharpKeywordHit = csKw;
+                break;
+            }
+        }
+    }
+
+    // 3. Category check (Utilities / Tools / ReShade / Script)
     if ([cat containsString:@"reshade"] || [cat containsString:@"utilities"] || [cat containsString:@"tools"] ||
         [cat containsString:@"save games"] || [cat containsString:@"script"]) {
-        if (adapter == LCMHModAdapterMHRise) {
+        if (isMHRise) {
             mod.compatLevel = LCMHCompatIncompatible;
             mod.compatBadgeText = @"🔴 不可用";
             mod.compatReason = [NSString stringWithFormat:@"分类为「%@」，通常为 PC 工具/着色器/脚本，Switch(nxnative) 无法直接运行。", mod.categoryName ?: @"工具"];
             return;
         }
         mod.compatLevel = LCMHCompatNeedsCheck;
-        mod.compatBadgeText = @"🟡 需确认";
-        mod.compatReason = [NSString stringWithFormat:@"分类为「%@」，请展开文件列表确认不含 .exe/.dll 后再安装。", mod.categoryName ?: @"工具"];
+        if (isManagedCSharp) {
+            mod.compatBadgeText = @"🟡 C#托管·需JIT";
+            mod.compatReason = [NSString stringWithFormat:@"分类为「%@」：该游戏支持 iOS JIT 运行跨平台 C# 托管 .dll，请展开文件列表确认不含 .exe/修改器后再安装。", mod.categoryName ?: @"工具"];
+        } else {
+            mod.compatBadgeText = @"🟡 需确认";
+            mod.compatReason = [NSString stringWithFormat:@"分类为「%@」，请展开文件列表确认不含 .exe/.dll 后再安装。", mod.categoryName ?: @"工具"];
+        }
         return;
     }
 
-    // 3. GameBanana MHGU (17088) or explicit Switch/NSW mods -> High probability compatible!
+    // 4. FirstNatives downgrade on MHRise: Yellow advisory (NOT red, NOT hidden by filter!)
+    BOOL mentionsFirstNatives = isMHRise && ([combined containsString:@"firstnatives"] || [combined containsString:@"first natives"]);
+    if (hitFirstNativesReqs.count > 0 || mentionsFirstNatives) {
+        mod.compatLevel = LCMHCompatNeedsCheck;
+        mod.compatBadgeText = @"🟡 仅PC需·转PAK绕过";
+        if (hitFirstNativesReqs.count > 0) {
+            mod.compatReason = [NSString stringWithFormat:@"仅 PC 需要，转 PAK 可绕过（检测到前置：%@）。该前置仅用于 PC 端加载松散文件，下载松散/Fluffy 版后由 LCModHub 自动转 Switch .tex.28 并打包 KPKA .pak 即可绕过生效！",
+                                [hitFirstNativesReqs componentsJoinedByString:@"、"]];
+        } else {
+            mod.compatReason = @"仅 PC 需要，转 PAK 可绕过（检测到 FirstNatives 说明）。下载松散/Fluffy 版后由 LCModHub 自动转 Switch .tex.28 并打包 KPKA .pak 即可绕过生效！";
+        }
+        return;
+    }
+
+    // 5. Relaxed C# managed .dll / Harmony advisory for RimWorld / Slay the Spire II / Stardew Valley / Hollow Knight
+    if (isManagedCSharp && (hitManagedCSharpReqs.count > 0 || managedCSharpKeywordHit.length > 0)) {
+        mod.compatLevel = LCMHCompatNeedsCheck;
+        mod.compatBadgeText = @"🟡 C#托管·需JIT";
+        if (hitManagedCSharpReqs.count > 0) {
+            mod.compatReason = [NSString stringWithFormat:@"已放宽 C# 托管判定（前置：%@）：边缘世界 / 杀戮尖塔 2 / 星露谷等 iOS JIT 版支持运行跨平台 .NET IL 托管 .dll（非 Windows x64 原生 DLL），通常可直接可用（请开启 JIT 并配合对应加载器）。",
+                                [hitManagedCSharpReqs componentsJoinedByString:@"、"]];
+        } else {
+            mod.compatReason = [NSString stringWithFormat:@"已放宽 C# 托管判定（命中 \"%@\"）：该游戏为 .NET/Mono/Godot C# 架构，托管 .dll 为跨平台 IL 字节码，iOS 开启 JIT 后通常可用（若内部调用 Win32 原生 API 则需实测）。",
+                                managedCSharpKeywordHit];
+        }
+        return;
+    }
+
+    // 6. GameBanana MHGU (17088) or explicit Switch/NSW mods -> High probability compatible!
     if (mod.source == LCMHWorkshopSourceGameBanana && adapter == LCMHModAdapterMHGU) {
         mod.compatLevel = LCMHCompatLikelyCompatible;
         mod.compatBadgeText = @"🟢 原生可用";
@@ -211,7 +357,7 @@ didFinishDownloadingToURL:(NSURL *)location {
         return;
     }
 
-    // 4. Strong asset/data indicators
+    // 7. Strong asset/data indicators
     NSArray<NSString *> *assetKeywords = @[
         @"armor", @"armour", @"layered", @"weapon", @"skin", @"texture", @"recolor", @"model",
         @"hair", @"face", @"outfit", @"costume", @"voice", @"music", @"bgm", @"sound", @"audio",
@@ -219,14 +365,15 @@ didFinishDownloadingToURL:(NSURL *)location {
         @"hammer", @"lance", @"gunlance", @"insect glaive", @"palico", @"palamute", @"mesh",
         @"character", @"npc", @"visual", @"graphics", @"clothing", @"portrait", @"sprite", @"ui",
         @"icon", @"translation", @"chinese", @"汉化", @"font", @"balance", @"class", @"dungeon",
-        @"monster", @"retexture", @"hd ", @"4k", @"2k", @"hairstyle", @"body", @"fluffy"
+        @"monster", @"retexture", @"hd ", @"4k", @"2k", @"hairstyle", @"body", @"fluffy",
+        @"card", @"relic", @"potion", @"xml", @"colonist", @"pawn", @"crop", @"farm"
     ];
     BOOL isAsset = NO;
     for (NSString *kw in assetKeywords) {
         if ([combined containsString:kw]) { isAsset = YES; break; }
     }
 
-    if (adapter == LCMHModAdapterMHRise) {
+    if (isMHRise) {
         if (isAsset || mod.source == LCMHWorkshopSourceGameBanana) {
             mod.compatLevel = LCMHCompatLikelyCompatible;
             mod.compatBadgeText = @"🟢 可转Switch";
@@ -243,11 +390,15 @@ didFinishDownloadingToURL:(NSURL *)location {
         if (isAsset) {
             mod.compatLevel = LCMHCompatLikelyCompatible;
             mod.compatBadgeText = @"🟢 大概率可用";
-            mod.compatReason = @"资源/贴图/立绘/数据类 Mod 且未检测到 PC 专属 DLL 注入前置，支持自动解压（ZIP/RAR/7Z）部署。";
+            mod.compatReason = isManagedCSharp
+                ? @"资源/内容/数据类 Mod 且未检测到 Windows 原生程序前置，支持内置自动解压（ZIP/RAR/7Z）部署。"
+                : @"资源/贴图/立绘/数据类 Mod 且未检测到 PC 专属 DLL 注入前置，支持自动解压（ZIP/RAR/7Z）部署。";
         } else {
             mod.compatLevel = LCMHCompatNeedsCheck;
             mod.compatBadgeText = @"🟡 需确认";
-            mod.compatReason = @"通用 Mod：请点开查看文件后缀确认不含 Windows .exe/.dll，支持内置自动解压 ZIP/RAR/7Z。";
+            mod.compatReason = isManagedCSharp
+                ? @"C# 游戏通用 Mod：请点开确认不含 Windows .exe/修改器（C# 托管 .dll 在 iOS JIT 下通常可用），支持内置解压 ZIP/RAR/7Z。"
+                : @"通用 Mod：请点开查看文件后缀确认不含 Windows .exe/.dll，支持内置自动解压 ZIP/RAR/7Z。";
         }
         return;
     }
@@ -258,21 +409,66 @@ didFinishDownloadingToURL:(NSURL *)location {
 }
 
 + (void)evaluateCompatibilityForFile:(LCMHNexusModFile *)file targetAdapter:(LCMHModAdapterType)adapter {
+    [self evaluateCompatibilityForFile:file targetAdapter:adapter gameDomain:nil gameId:0 source:LCMHWorkshopSourceNexus];
+}
+
++ (void)evaluateCompatibilityForFile:(LCMHNexusModFile *)file
+                       targetAdapter:(LCMHModAdapterType)adapter
+                          gameDomain:(nullable NSString *)gameDomain
+                              gameId:(NSInteger)gameId
+                              source:(LCMHWorkshopSource)source {
     NSString *nameLow = [NSString stringWithFormat:@"%@ %@ %@", file.name ?: @"", file.uri ?: @"", file.fileDescription ?: @""].lowercaseString;
     NSString *ext = (file.uri.pathExtension.length ? file.uri.pathExtension : file.name.pathExtension).lowercaseString;
 
-    if ([@[@"exe", @"dll", @"msi", @"bat", @"ct", @"lua", @"asi"] containsObject:ext] ||
-        [nameLow containsString:@"reframework"] || [nameLow containsString:@"ref "] ||
-        [nameLow containsString:@"lua"] || [nameLow containsString:@"trainer"] || [nameLow containsString:@"dinput8"]) {
+    BOOL isManagedCSharp = [self isManagedCSharpGameDomain:gameDomain gameId:gameId source:source];
+    BOOL isMHRise = LCMHIsMHRiseTarget(adapter, gameDomain, gameId, source);
+
+    BOOL isHardBadExt = [@[@"exe", @"msi", @"bat", @"ct", @"lua", @"asi"] containsObject:ext] ||
+                        (!isManagedCSharp && [ext isEqualToString:@"dll"]);
+    BOOL isHardBadName = [nameLow containsString:@"reframework"] ||
+                         [nameLow containsString:@"ref "] ||
+                         [nameLow containsString:@".lua"] ||
+                         [nameLow containsString:@"lua script"] ||
+                         [nameLow containsString:@"luascript"] ||
+                         [nameLow containsString:@"trainer"] ||
+                         [nameLow containsString:@"dinput8"] ||
+                         [nameLow containsString:@"reshade"] ||
+                         [nameLow containsString:@"bepinex"] ||
+                         [nameLow containsString:@"melonloader"];
+
+    if (isHardBadExt || isHardBadName) {
         file.fileCompatLevel = LCMHCompatIncompatible;
         file.fileCompatNote = @"🔴 PC 专属脚本/程序，iOS 无法运行";
         return;
     }
 
-    if (adapter == LCMHModAdapterMHRise) {
+    if (isManagedCSharp) {
+        if ([ext isEqualToString:@"dll"]) {
+            file.fileCompatLevel = LCMHCompatNeedsCheck;
+            file.fileCompatNote = @"🟡 C# 托管程序集 (.DLL)，iOS JIT 环境通常可用";
+            return;
+        }
+        if ([ext isEqualToString:@"pck"]) {
+            file.fileCompatLevel = LCMHCompatLikelyCompatible;
+            file.fileCompatNote = @"🟢 Godot 资源包 (.PCK)，点击下载导入";
+            return;
+        }
+        if ([nameLow containsString:@"harmony"] || [nameLow containsString:@"smapi"] || [nameLow containsString:@".dll"]) {
+            file.fileCompatLevel = LCMHCompatNeedsCheck;
+            file.fileCompatNote = @"🟡 C# 托管 Mod (Harmony/.DLL)，iOS JIT 环境通常可用";
+            return;
+        }
+    }
+
+    if (isMHRise) {
         if ([nameLow containsString:@"switch"] || [nameLow containsString:@"nsw"]) {
             file.fileCompatLevel = LCMHCompatLikelyCompatible;
             file.fileCompatNote = @"🟢 Switch 原生版，一键直装";
+            return;
+        }
+        if ([nameLow containsString:@"firstnatives"] || [nameLow containsString:@"first natives"]) {
+            file.fileCompatLevel = LCMHCompatNeedsCheck;
+            file.fileCompatNote = @"🟡 仅 PC 需要 FirstNatives，转 PAK 可绕过（支持自动转 Switch）";
             return;
         }
         if ([nameLow containsString:@"fluffy"] || [nameLow containsString:@"loose"] || [nameLow containsString:@"natives"]) {
@@ -441,6 +637,7 @@ didFinishDownloadingToURL:(NSURL *)location {
 
 - (void)fetchFilesForModId:(NSInteger)modId
                     gameId:(NSInteger)gameId
+                gameDomain:(nullable NSString *)gameDomain
              targetAdapter:(LCMHModAdapterType)adapter
                 completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable, NSError * _Nullable))completion {
     NSString *q = [NSString stringWithFormat:
@@ -468,7 +665,11 @@ didFinishDownloadingToURL:(NSURL *)location {
             id sz = obj[@"sizeInBytes"];
             if ([sz isKindOfClass:NSNumber.class]) f.sizeInBytes = [sz unsignedLongLongValue];
             else if ([sz isKindOfClass:NSString.class]) f.sizeInBytes = (uint64_t)[(NSString *)sz longLongValue];
-            [LCMHNexusClient evaluateCompatibilityForFile:f targetAdapter:adapter];
+            [LCMHNexusClient evaluateCompatibilityForFile:f
+                                            targetAdapter:adapter
+                                               gameDomain:gameDomain
+                                                   gameId:gameId
+                                                   source:LCMHWorkshopSourceNexus];
             if (f.fileId > 0) [files addObject:f];
         }
 
@@ -622,6 +823,8 @@ didFinishDownloadingToURL:(NSURL *)location {
 }
 
 - (void)fetchGameBananaFilesForModId:(NSInteger)gbModId
+                              gameId:(NSInteger)gbGameId
+                          gameDomain:(nullable NSString *)gameDomain
                        targetAdapter:(LCMHModAdapterType)adapter
                           completion:(void (^)(NSArray<LCMHNexusModFile *> * _Nullable, NSString * _Nullable, NSError * _Nullable))completion {
     NSString *urlStr = [NSString stringWithFormat:@"https://gamebanana.com/apiv11/Mod/%ld/ProfilePage", (long)gbModId];
@@ -649,7 +852,11 @@ didFinishDownloadingToURL:(NSURL *)location {
                 f.fileDescription = LCMHNexusStr(obj[@"_sDescription"]);
                 f.directDownloadUrl = LCMHNexusStr(obj[@"_sDownloadUrl"]);
                 f.sizeInBytes = [obj[@"_nFilesize"] unsignedLongLongValue];
-                [LCMHNexusClient evaluateCompatibilityForFile:f targetAdapter:adapter];
+                [LCMHNexusClient evaluateCompatibilityForFile:f
+                                                targetAdapter:adapter
+                                                   gameDomain:gameDomain
+                                                       gameId:gbGameId
+                                                       source:LCMHWorkshopSourceGameBanana];
                 if (f.fileId > 0 && f.directDownloadUrl.length > 0) [files addObject:f];
             }
             completion(files, desc.length ? desc : nil, nil);
@@ -676,6 +883,7 @@ didFinishDownloadingToURL:(NSURL *)location {
     return task;
 }
 
+#if TARGET_OS_IPHONE
 - (void)loadThumbnailURL:(nullable NSString *)urlString
               completion:(void (^)(UIImage * _Nullable))completion {
     if (!completion) return;
@@ -697,5 +905,6 @@ didFinishDownloadingToURL:(NSURL *)location {
 - (void)purgeThumbnailCache {
     [self.thumbCache removeAllObjects];
 }
+#endif
 
 @end

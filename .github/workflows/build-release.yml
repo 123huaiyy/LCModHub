@@ -48,23 +48,19 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.md <<EOF
-          ## LCModHub ${TAG}（内置 RAR/7Z 全能解压 + 多站工坊 + 可用性智能识别 + MHGU/崛起离线活动任务）
+          ## LCModHub ${TAG}（修复 iOS 解压路径误报 + FirstNatives 降级 + C# 托管 Mod 放宽判定）
 
-          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive\` + \`liblzma\`，仍保持 100% Apple 系统库依赖、零方法交换、严格宿主守护）。
+          独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，保持 100% Apple 系统库依赖、零方法交换、严格宿主守护）。
 
-          ### 本版重大升级 (${TAG})
-          - **内置万能解压引擎（彻底解决 .RAR / .7Z 无法解压问题）**：
-            - 静态编译集成 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，直接在手机端免工具秒解 **\`.zip\` / \`.rar\`（RAR4 & RAR5）/ \`.7z\`（LZMA & LZMA2）/ \`.tar.gz\` / \`.tar.xz\`**，再也无需跳去 DZIP 手动解压！
-          - **主流 Mod 网站全接入**：
-            - **N网 (NexusMods)**：全站 3,000+ 款游戏浏览、搜索、文件列表与下载接管
-            - **香蕉网 (GameBanana)**：免 API Key、免登录、**1 键高速直链下载**（自动绑定怪物猎人 GU \`17088\`、怪物猎人崛起 \`8898\`、黑魂、空洞骑士、龙珠斗士 Z、女神异闻录 5 等，并支持全站搜游戏）
-            - **更多主流站直达**：内置一键直达 **3DM Mod 站**、**Thunderstore**、**CurseForge**、**GitHub Releases** 及自定义网址，点击下载自动接管并解压安装
-          - **3 级智能可用性识别 + 一键「隐藏不可用」过滤**：
-            - 实时读取 N网 \`modRequirements\` 前置依赖、分类与文件后缀，自动标记 **🟢 大概率可用 / 🟡 需确认 / 🔴 不可用**，精准识别并预警 \`REFramework\` / \`Quest Editor\` / \`Trainer\` / \`BepInEx\` / \`SKSE\` / \`ReShade\` / \`.dll\` / \`.lua\` 等 PC 专属 Mod，支持顶栏一键隐藏不可用 Mod
-          - **MHGU + 怪物猎人崛起 16.0.2「离线全活动任务解锁中心」**：
-            - **MHGU**：严格按 \`MHGURecomp bonus.c\` 字节规范（\`0x4EB8BC\` 字节）自动备份并无损将供体 \`system\` 的 160 活动任务 + 40 挑战任务 + 配信猫/道具包段合并进你的存档（100% 保留你的 3 个猎人进度），同时写入 \`bonus/system\`
-            - **崛起 16.0.2**：纯 C 实现 Switch \`DSSS v2\`（原始 DEFLATE + MurmurHash3 + 自描述 RE Engine 类树）解析器，自动备份并无损移植供体的活动任务与配信特典段到你的猎人槽位（保留你的装备/HR/MR/箱子进度）
-          - **悬浮按钮冷启动定位加固**：严格限定主正常层级窗口并随窗口尺寸自适应贴边。
+          ### 本版修复与升级 (${TAG})
+          - **修复真机 iOS 解压误报「输出路径逃逸保护触发」的关键 Bug**：
+            - 根因：iOS \`NSTemporaryDirectory()\` 返回 \`/private/var/...\`，\`URLByStandardizingPath\` 会对已存在的解压根目录剥离 \`/private\` 却不对尚未创建的目标文件剥离，导致前缀比对误触发路径逃逸保护。
+            - 修复：引入基于 POSIX \`realpath()\` 的规范路径解析，同时保留完整 Zip-Slip 与符号链接逃逸防护，并同步加固 \`LCMHModManager\` 与 \`LCMHREEngineConverter\` 的目录枚举，且新增 \`/private/tmp\` 与符号链接 \`/tmp\` 双路径宿主单元测试回归验证。
+          - **MHRise \`FirstNatives\` 单独降级为「🟡 仅PC需·转PAK绕过」**：
+            - 仅依赖 \`FirstNatives\` 加载松散文件的外观/武器/贴图 Mod 不再误判红牌，也不会被「🟢 隐藏不可用」过滤；下载松散/Fluffy 版后由 LCModHub 自动转 Switch \`.tex.28\` 并打包 \`KPKA .pak\` 即可绕过生效（同时依赖 \`REFramework\` / Lua 的脚本 Mod 仍精准标红）。
+          - **边缘世界 / 杀戮尖塔 2 / 星露谷 / 空洞骑士 放宽 \`Harmony\` 与托管 \`.dll\` 红牌判定**：
+            - 针对 \`.NET\` / Mono / Godot C# 架构的 iOS JIT 游戏，将 \`Harmony\` / \`SMAPI\` / \`HugsLib\` / \`BaseLib\` 及托管 \`.dll\` 降级为「🟡 C#托管·需JIT」（不再误判不可用），支持 Godot \`.pck\` 绿标，同时保留对 \`.exe\` / \`Trainer\` / \`ReShade\` 等 Windows 原生程序的红牌拦截；顺带修复文件名含 \`Luau\` 等英文单词误命中 \`lua\` 的问题。
+          - **卡片徽章自适应防截断 + 空间名称自动匹配加固**（支持 \`Slay the Spire 2\` / \`STS2\` / \`Hollow Knight\` 带空格名称自动匹配）。
 
           ### 包含文件
           - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套宿主单元测试通过）

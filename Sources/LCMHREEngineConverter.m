@@ -913,7 +913,7 @@ BOOL LCMHBuildMergedKPKAPakFromRoots(NSArray<NSURL *> *rootDirectories,
                                       includingPropertiesForKeys:@[NSURLIsRegularFileKey]
                                                          options:NSDirectoryEnumerationSkipsHiddenFiles
                                                     errorHandler:nil];
-        NSString *rootPath = root.URLByStandardizingPath.path;
+        NSString *rootPath = LCMHCanonicalExistingPath(root);
         NSString *rootPrefix = [rootPath hasSuffix:@"/"] ? rootPath : [rootPath stringByAppendingString:@"/"];
 
         for (NSURL *fileURL in en) {
@@ -921,7 +921,7 @@ BOOL LCMHBuildMergedKPKAPakFromRoots(NSArray<NSURL *> *rootDirectories,
             [fileURL getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
             if (!isReg.boolValue) continue;
 
-            NSString *full = fileURL.URLByStandardizingPath.path;
+            NSString *full = LCMHCanonicalExistingPath(fileURL);
             if (![full hasPrefix:rootPrefix]) continue;
             NSString *rel = [full substringFromIndex:rootPrefix.length];
             NSString *norm = LCMHNormalizeSafeRelativePath(rel);
@@ -1028,7 +1028,7 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
                                   includingPropertiesForKeys:@[NSURLIsRegularFileKey]
                                                      options:NSDirectoryEnumerationSkipsHiddenFiles
                                                 errorHandler:nil];
-    NSString *srcRoot = extractedSourceDir.URLByStandardizingPath.path;
+    NSString *srcRoot = LCMHCanonicalExistingPath(extractedSourceDir);
     NSString *srcPrefix = [srcRoot hasSuffix:@"/"] ? srcRoot : [srcRoot stringByAppendingString:@"/"];
 
     NSUInteger streamingTexCount = 0;
@@ -1039,7 +1039,7 @@ LCMHMHRiseConversionReport * _Nullable LCMHConvertAndStageMHRiseModTree(NSURL *e
             [fileURL getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
             if (!isReg.boolValue) continue;
 
-            NSString *full = fileURL.URLByStandardizingPath.path;
+            NSString *full = LCMHCanonicalExistingPath(fileURL);
             if (![full hasPrefix:srcPrefix]) continue;
             NSString *rel = LCMHNormalizeSafeRelativePath([full substringFromIndex:srcPrefix.length]);
             if (!rel) continue;

@@ -1,11 +1,14 @@
 #import "LCMHCommon.h"
 #import <os/log.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
 
 #ifndef LCMH_BUILD_COMMIT
 #define LCMH_BUILD_COMMIT @"dev"
 #endif
 
-NSString * const LCMHVersionString = @"1.1.0";
+NSString * const LCMHVersionString = @"1.1.1";
 NSString * const LCMHGitHubRepo = @"123huaiyy/LCModHub";
 NSNotificationName const LCMHModsDidChangeNotification = @"LCMHModsDidChangeNotification";
 NSNotificationName const LCMHSettingsDidChangeNotification = @"LCMHSettingsDidChangeNotification";
@@ -155,12 +158,27 @@ NSString * _Nullable LCMHNormalizeSafeRelativePath(NSString *rawPath) {
     while ([s hasSuffix:@"/"]) {
         s = [s substringToIndex:s.length - 1];
     }
-    // Collapse redundant slashes
+    // Collapse redundant slashes and no-op /./ segments
     while ([s containsString:@"//"]) {
         s = [s stringByReplacingOccurrencesOfString:@"//" withString:@"/"];
     }
+    while ([s containsString:@"/./"]) {
+        s = [s stringByReplacingOccurrencesOfString:@"/./" withString:@"/"];
+    }
     if (s.length == 0) return nil;
     return LCMHIsSafeRelativePath(s) ? s : nil;
+}
+
+NSString *LCMHCanonicalExistingPath(NSURL *url) {
+    if (!url) return @"";
+    NSString *p = url.path;
+    if (p.length == 0) return @"";
+    char resolved[PATH_MAX];
+    if (realpath(p.fileSystemRepresentation, resolved) != NULL) {
+        NSString *rp = [NSFileManager.defaultManager stringWithFileSystemRepresentation:resolved length:strlen(resolved)];
+        if (rp.length > 0) return rp;
+    }
+    return url.URLByResolvingSymlinksInPath.path ?: p;
 }
 
 NSString *LCMHSanitizeIdentifier(NSString *raw) {
