@@ -721,6 +721,24 @@ static BOOL LCMHIsMHRiseTarget(LCMHModAdapterType adapter, NSString * _Nullable 
     }] resume];
 }
 
+- (void)fetchPictureURLForDomain:(NSString *)gameDomain
+                           modId:(NSInteger)modId
+                      completion:(void (^)(NSString * _Nullable))completion {
+    if (gameDomain.length == 0 || modId <= 0) {
+        if (completion) completion(nil);
+        return;
+    }
+    NSString *q = [NSString stringWithFormat:
+        @"{ mods(filter: { gameDomainName: [{ value: \"%@\", op: EQUALS }], modId: [{ value: \"%ld\", op: EQUALS }] }, count: 1) { nodes { pictureUrl } } }",
+        LCMHEscapeGraphQLString(gameDomain), (long)modId];
+    [self postGraphQLQuery:q completion:^(NSDictionary *dataDict, NSError *error) {
+        NSArray *nodes = [dataDict[@"mods"][@"nodes"] isKindOfClass:NSArray.class] ? dataDict[@"mods"][@"nodes"] : nil;
+        NSDictionary *first = [nodes.firstObject isKindOfClass:NSDictionary.class] ? nodes.firstObject : nil;
+        NSString *pic = first ? LCMHNexusStr(first[@"pictureUrl"]) : @"";
+        if (completion) completion(pic.length > 0 ? pic : nil);
+    }];
+}
+
 #pragma mark - GameBanana REST API v11 (Zero API Key & Direct CDN Downloads)
 
 - (void)searchGameBananaGamesWithKeyword:(NSString *)keyword

@@ -134,6 +134,235 @@
 
 @end
 
+#pragma mark - Full-Screen Mod Cover Image Preview (Pinch-to-Zoom)
+
+@interface LCMHImagePreviewVC : UIViewController <UIScrollViewDelegate>
+@property (nonatomic, strong) UIImage *previewImage;
+@property (nonatomic, copy) NSString *modTitle;
+@property (nonatomic, copy, nullable) NSString *modSubtitle;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIImageView *imageView;
+- (instancetype)initWithImage:(UIImage *)image title:(NSString *)title subtitle:(nullable NSString *)subtitle;
+@end
+
+@implementation LCMHImagePreviewVC
+
+- (instancetype)initWithImage:(UIImage *)image title:(NSString *)title subtitle:(nullable NSString *)subtitle {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _previewImage = image;
+        _modTitle = title ?: @"Mod 预览";
+        _modSubtitle = subtitle;
+        self.modalPresentationStyle = UIModalPresentationOverFullScreen;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.92];
+
+    self.scrollView = [UIScrollView new];
+    self.scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.scrollView.delegate = self;
+    self.scrollView.minimumZoomScale = 1.0;
+    self.scrollView.maximumZoomScale = 4.0;
+    self.scrollView.showsHorizontalScrollIndicator = NO;
+    self.scrollView.showsVerticalScrollIndicator = NO;
+    [self.view addSubview:self.scrollView];
+
+    self.imageView = [[UIImageView alloc] initWithImage:self.previewImage];
+    self.imageView.translatesAutoresizingMaskIntoConstraints = NO;
+    self.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    self.imageView.userInteractionEnabled = YES;
+    [self.scrollView addSubview:self.imageView];
+
+    UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [closeBtn setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
+    closeBtn.tintColor = [UIColor.whiteColor colorWithAlphaComponent:0.9];
+    closeBtn.transform = CGAffineTransformMakeScale(1.35, 1.35);
+    [closeBtn addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:closeBtn];
+
+    UIView *infoBar = [UIView new];
+    infoBar.translatesAutoresizingMaskIntoConstraints = NO;
+    infoBar.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.65];
+    infoBar.layer.cornerRadius = 14;
+    infoBar.layer.masksToBounds = YES;
+    [self.view addSubview:infoBar];
+
+    UILabel *tLbl = [UILabel new];
+    tLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    tLbl.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    tLbl.textColor = UIColor.whiteColor;
+    tLbl.numberOfLines = 2;
+    tLbl.text = self.modTitle;
+    [infoBar addSubview:tLbl];
+
+    UILabel *sLbl = [UILabel new];
+    sLbl.translatesAutoresizingMaskIntoConstraints = NO;
+    sLbl.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    sLbl.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.78];
+    sLbl.numberOfLines = 2;
+    sLbl.text = self.modSubtitle.length ? self.modSubtitle : @"双指可缩放，轻点空白处关闭预览";
+    [infoBar addSubview:sLbl];
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(closeTapped)];
+    [self.scrollView addGestureRecognizer:tap];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [self.scrollView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+
+        [self.imageView.centerXAnchor constraintEqualToAnchor:self.scrollView.centerXAnchor],
+        [self.imageView.centerYAnchor constraintEqualToAnchor:self.scrollView.centerYAnchor],
+        [self.imageView.widthAnchor constraintEqualToAnchor:self.scrollView.widthAnchor constant:-20],
+        [self.imageView.heightAnchor constraintEqualToAnchor:self.scrollView.heightAnchor constant:-160],
+
+        [closeBtn.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16],
+        [closeBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [closeBtn.widthAnchor constraintEqualToConstant:36],
+        [closeBtn.heightAnchor constraintEqualToConstant:36],
+
+        [infoBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [infoBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [infoBar.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-14],
+
+        [tLbl.topAnchor constraintEqualToAnchor:infoBar.topAnchor constant:10],
+        [tLbl.leadingAnchor constraintEqualToAnchor:infoBar.leadingAnchor constant:12],
+        [tLbl.trailingAnchor constraintEqualToAnchor:infoBar.trailingAnchor constant:-12],
+
+        [sLbl.topAnchor constraintEqualToAnchor:tLbl.bottomAnchor constant:4],
+        [sLbl.leadingAnchor constraintEqualToAnchor:infoBar.leadingAnchor constant:12],
+        [sLbl.trailingAnchor constraintEqualToAnchor:infoBar.trailingAnchor constant:-12],
+        [sLbl.bottomAnchor constraintEqualToAnchor:infoBar.bottomAnchor constant:-10],
+    ]];
+}
+
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
+    return self.imageView;
+}
+
+- (void)closeTapped {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
+#pragma mark - Installed Mod Table Cell (With Cover Thumbnail + Tap-to-Preview)
+
+@interface LCMHInstalledModCell : UITableViewCell
+@property (nonatomic, strong) UIImageView *thumbView;
+@property (nonatomic, strong) UIImageView *placeholderIcon;
+@property (nonatomic, strong) UILabel *modTitleLabel;
+@property (nonatomic, strong) UILabel *modDetailLabel;
+@property (nonatomic, strong) UISwitch *enableSwitch;
+@property (nonatomic, copy, nullable) NSString *currentModId;
+@property (nonatomic, copy, nullable) void (^onToggleSwitch)(UISwitch *sw);
+@property (nonatomic, copy, nullable) void (^onTapThumbnail)(UIImage * _Nullable image);
+- (void)applyPreviewImage:(nullable UIImage *)image;
+@end
+
+@implementation LCMHInstalledModCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(nullable NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.thumbView = [UIImageView new];
+        self.thumbView.translatesAutoresizingMaskIntoConstraints = NO;
+        self.thumbView.contentMode = UIViewContentModeScaleAspectFill;
+        self.thumbView.clipsToBounds = YES;
+        self.thumbView.layer.cornerRadius = 10;
+        self.thumbView.layer.borderWidth = 0.6;
+        self.thumbView.layer.borderColor = [UIColor.separatorColor colorWithAlphaComponent:0.4].CGColor;
+        self.thumbView.backgroundColor = [UIColor.systemTealColor colorWithAlphaComponent:0.12];
+        self.thumbView.userInteractionEnabled = YES;
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(thumbTapped)];
+        [self.thumbView addGestureRecognizer:tap];
+        [self.contentView addSubview:self.thumbView];
+
+        self.placeholderIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox.fill"]];
+        self.placeholderIcon.translatesAutoresizingMaskIntoConstraints = NO;
+        self.placeholderIcon.tintColor = [UIColor.systemTealColor colorWithAlphaComponent:0.75];
+        self.placeholderIcon.contentMode = UIViewContentModeScaleAspectFit;
+        [self.thumbView addSubview:self.placeholderIcon];
+
+        self.modTitleLabel = [UILabel new];
+        self.modTitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        self.modTitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+        self.modTitleLabel.textColor = UIColor.labelColor;
+        self.modTitleLabel.numberOfLines = 2;
+        [self.contentView addSubview:self.modTitleLabel];
+
+        self.modDetailLabel = [UILabel new];
+        self.modDetailLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        self.modDetailLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+        self.modDetailLabel.textColor = UIColor.secondaryLabelColor;
+        self.modDetailLabel.numberOfLines = 2;
+        [self.contentView addSubview:self.modDetailLabel];
+
+        self.enableSwitch = [UISwitch new];
+        self.enableSwitch.translatesAutoresizingMaskIntoConstraints = NO;
+        self.enableSwitch.onTintColor = UIColor.systemTealColor;
+        [self.enableSwitch addTarget:self action:@selector(switchValueChanged:) forControlEvents:UIControlEventValueChanged];
+        [self.contentView addSubview:self.enableSwitch];
+
+        [NSLayoutConstraint activateConstraints:@[
+            [self.thumbView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:14],
+            [self.thumbView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [self.thumbView.widthAnchor constraintEqualToConstant:72],
+            [self.thumbView.heightAnchor constraintEqualToConstant:52],
+            [self.thumbView.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:10],
+            [self.thumbView.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-10],
+
+            [self.placeholderIcon.centerXAnchor constraintEqualToAnchor:self.thumbView.centerXAnchor],
+            [self.placeholderIcon.centerYAnchor constraintEqualToAnchor:self.thumbView.centerYAnchor],
+            [self.placeholderIcon.widthAnchor constraintEqualToConstant:24],
+            [self.placeholderIcon.heightAnchor constraintEqualToConstant:24],
+
+            [self.enableSwitch.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-14],
+            [self.enableSwitch.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+
+            [self.modTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
+            [self.modTitleLabel.leadingAnchor constraintEqualToAnchor:self.thumbView.trailingAnchor constant:12],
+            [self.modTitleLabel.trailingAnchor constraintEqualToAnchor:self.enableSwitch.leadingAnchor constant:-10],
+
+            [self.modDetailLabel.topAnchor constraintEqualToAnchor:self.modTitleLabel.bottomAnchor constant:3],
+            [self.modDetailLabel.leadingAnchor constraintEqualToAnchor:self.modTitleLabel.leadingAnchor],
+            [self.modDetailLabel.trailingAnchor constraintEqualToAnchor:self.modTitleLabel.trailingAnchor],
+            [self.modDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
+        ]];
+    }
+    return self;
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.currentModId = nil;
+    self.onToggleSwitch = nil;
+    self.onTapThumbnail = nil;
+    [self applyPreviewImage:nil];
+}
+
+- (void)applyPreviewImage:(nullable UIImage *)image {
+    self.thumbView.image = image;
+    self.placeholderIcon.hidden = (image != nil);
+}
+
+- (void)switchValueChanged:(UISwitch *)sender {
+    if (self.onToggleSwitch) self.onToggleSwitch(sender);
+}
+
+- (void)thumbTapped {
+    if (self.onTapThumbnail) self.onTapThumbnail(self.thumbView.image);
+}
+
+@end
+
 #pragma mark - LCMHHubViewController
 
 @interface LCMHHubViewController () <UITableViewDataSource, UITableViewDelegate,
@@ -175,6 +404,8 @@
 @property (nonatomic, strong) UIView *settingsContainer;
 @property (nonatomic, strong) UITableView *settingsTable;
 
+@property (nonatomic, strong) NSCache<NSString *, UIImage *> *installedPreviewCache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *backfilledPreviewModIds;
 @property (nonatomic, strong, nullable) UIAlertController *busyAlert;
 @end
 
@@ -186,6 +417,9 @@
     self.allWorkshopMods = [NSMutableArray array];
     self.displayedWorkshopMods = @[];
     self.openDirectSubSource = LCMHWorkshopSourceGitHub;
+    self.installedPreviewCache = [NSCache new];
+    self.installedPreviewCache.countLimit = 80;
+    self.backfilledPreviewModIds = [NSMutableSet set];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onModsChanged:) name:LCMHModsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged:) name:LCMHSettingsDidChangeNotification object:nil];
@@ -1308,40 +1542,101 @@
         return c;
     }
 
-    static NSString *rid = @"LCMHInstalledModCellV2";
-    UITableViewCell *cell = [self.installedTable dequeueReusableCellWithIdentifier:rid];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid];
+    static NSString *rid = @"LCMHInstalledModCellV3";
+    LCMHInstalledModCell *cell = [self.installedTable dequeueReusableCellWithIdentifier:rid];
+    if (!cell) cell = [[LCMHInstalledModCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
     LCMHModRecord *mod = self.installedMods[(NSUInteger)indexPath.row];
-    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    cell.textLabel.numberOfLines = 2;
-    cell.textLabel.text = mod.warnings.count > 0 ? [NSString stringWithFormat:@"⚠️ %@", mod.name] : mod.name;
-    cell.detailTextLabel.numberOfLines = 3;
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", LCMHFormatBytes(mod.sizeBytes), mod.summary.length ? mod.summary : @"已就绪"];
+    cell.currentModId = mod.modId;
+    cell.modTitleLabel.text = mod.warnings.count > 0 ? [NSString stringWithFormat:@"⚠️ %@", mod.name] : mod.name;
+    cell.modDetailLabel.text = [NSString stringWithFormat:@"%@ · %@", LCMHFormatBytes(mod.sizeBytes), mod.summary.length ? mod.summary : @"已就绪"];
+    cell.enableSwitch.on = mod.enabled;
+    cell.enableSwitch.enabled = YES;
 
-    UISwitch *sw = [UISwitch new];
-    sw.on = mod.enabled;
-    sw.onTintColor = UIColor.systemTealColor;
-    sw.tag = indexPath.row;
-    [sw addTarget:self action:@selector(modSwitchToggled:) forControlEvents:UIControlEventValueChanged];
-    cell.accessoryView = sw;
+    __weak typeof(self) weakSelf = self;
+    __weak typeof(cell) weakCell = cell;
+    NSString *expectedModId = mod.modId;
+    [self loadPreviewImageForInstalledMod:mod completion:^(UIImage *image) {
+        if ([weakCell.currentModId isEqualToString:expectedModId]) {
+            [weakCell applyPreviewImage:image];
+        }
+    }];
+
+    cell.onToggleSwitch = ^(UISwitch *sw) {
+        if (!weakSelf.selectedGame) return;
+        BOOL newState = sw.on;
+        sw.enabled = NO;
+        [[LCMHModManager sharedManager] setMod:mod enabled:newState forGame:weakSelf.selectedGame completion:^(BOOL success, NSString *message) {
+            sw.enabled = YES;
+            if (!success) {
+                sw.on = !newState;
+                [weakSelf showAlertTitle:@"切换失败" message:message ?: @"请检查游戏数据容器。"];
+            }
+        }];
+    };
+
+    cell.onTapThumbnail = ^(UIImage *image) {
+        if (image) {
+            [weakSelf presentFullscreenPreviewImage:image forMod:mod];
+        } else {
+            [weakSelf showModActionSheetForMod:mod];
+        }
+    };
     return cell;
 }
 
-- (void)modSwitchToggled:(UISwitch *)sender {
-    NSInteger row = sender.tag;
-    if (!self.selectedGame || row < 0 || row >= (NSInteger)self.installedMods.count) return;
-    LCMHModRecord *mod = self.installedMods[(NSUInteger)row];
-    BOOL newState = sender.on;
-    sender.enabled = NO;
-    __weak typeof(self) weakSelf = self;
-    [[LCMHModManager sharedManager] setMod:mod enabled:newState forGame:self.selectedGame completion:^(BOOL success, NSString *message) {
-        sender.enabled = YES;
-        if (!success) {
-            sender.on = !newState;
-            [weakSelf showAlertTitle:@"切换失败" message:message ?: @"请检查游戏数据容器。"];
+- (void)loadPreviewImageForInstalledMod:(LCMHModRecord *)mod completion:(void (^)(UIImage * _Nullable image))completion {
+    if (!mod || !completion) return;
+    UIImage *cached = [self.installedPreviewCache objectForKey:mod.modId];
+    if (cached) { completion(cached); return; }
+
+    NSURL *localURL = [[LCMHModManager sharedManager] localPreviewImageURLForMod:mod];
+    if (localURL) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            UIImage *img = [UIImage imageWithContentsOfFile:localURL.path];
+            if (img) [self.installedPreviewCache setObject:img forKey:mod.modId];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(img); });
+        });
+        return;
+    }
+
+    if (mod.previewImageUrl.length > 0) {
+        __weak typeof(self) weakSelf = self;
+        NSURL *u = [NSURL URLWithString:mod.previewImageUrl];
+        if (u) {
+            [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                UIImage *img = (data.length > 0 && !err) ? [UIImage imageWithData:data] : nil;
+                if (img) {
+                    [weakSelf.installedPreviewCache setObject:img forKey:mod.modId];
+                    [[LCMHModManager sharedManager] savePreviewImageData:data remoteURL:mod.previewImageUrl forMod:mod completion:nil];
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{ completion(img); });
+            }] resume];
+            return;
         }
-    }];
+    }
+
+    // Backfill cover art automatically for previously installed NexusMods entries (e.g. from v1.2.1)!
+    if (mod.nexusDomain.length > 0 && mod.nexusModId > 0 && ![self.backfilledPreviewModIds containsObject:mod.modId]) {
+        [self.backfilledPreviewModIds addObject:mod.modId];
+        __weak typeof(self) weakSelf = self;
+        [[LCMHNexusClient sharedClient] fetchPictureURLForDomain:mod.nexusDomain modId:mod.nexusModId completion:^(NSString *picUrl) {
+            if (picUrl.length == 0) { completion(nil); return; }
+            mod.previewImageUrl = picUrl;
+            [weakSelf loadPreviewImageForInstalledMod:mod completion:completion];
+        }];
+        return;
+    }
+
+    completion(nil);
+}
+
+- (void)presentFullscreenPreviewImage:(UIImage *)image forMod:(LCMHModRecord *)mod {
+    NSString *sub = [NSString stringWithFormat:@"%@%@ · %@",
+                     mod.author.length ? [NSString stringWithFormat:@"作者：%@ · ", mod.author] : @"",
+                     LCMHFormatBytes(mod.sizeBytes),
+                     mod.summary.length ? mod.summary : @""];
+    LCMHImagePreviewVC *vc = [[LCMHImagePreviewVC alloc] initWithImage:image title:mod.name subtitle:sub];
+    [self presentViewController:vc animated:YES completion:nil];
 }
 
 - (UITableViewCell *)settingsTableCellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1528,6 +1823,7 @@
             [self presentViewController:ac animated:YES completion:nil];
         } else if (indexPath.row == 3) {
             [[LCMHNexusClient sharedClient] purgeThumbnailCache];
+            [self.installedPreviewCache removeAllObjects];
             [LCMHHostBridge purgeIconCache];
             [self showAlertTitle:@"已清理" message:@"缩略图与图标缓存已释放。"];
         }
@@ -1540,6 +1836,15 @@
     if (mod.warnings.count > 0) [detail appendFormat:@"\n\n警告：\n%@", [mod.warnings componentsJoinedByString:@"\n"]];
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:mod.name message:detail preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"🔍 查看封面大图预览" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf loadPreviewImageForInstalledMod:mod completion:^(UIImage *image) {
+            if (image) {
+                [weakSelf presentFullscreenPreviewImage:image forMod:mod];
+            } else {
+                [weakSelf showAlertTitle:@"暂无封面图" message:@"该 Mod 压缩包和来源暂未提供预览图。"];
+            }
+        }];
+    }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"上移（降低覆盖优先级）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [[LCMHModManager sharedManager] moveMod:mod direction:-1 forGame:weakSelf.selectedGame completion:^(BOOL ok, NSString *m) {}];
     }]];

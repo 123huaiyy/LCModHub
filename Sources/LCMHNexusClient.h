@@ -105,6 +105,11 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
                                  apiKey:(NSString *)apiKey
                              completion:(void (^)(NSURL * _Nullable downloadURL, NSError * _Nullable error))completion;
 
+/// Lightweight GraphQL lookup to backfill cover art for previously installed NexusMods entries.
+- (void)fetchPictureURLForDomain:(NSString *)gameDomain
+                           modId:(NSInteger)modId
+                      completion:(void (^)(NSString * _Nullable pictureUrl))completion;
+
 #pragma mark - GameBanana (REST API v11 — Zero API Key & Direct CDN Downloads)
 - (void)searchGameBananaGamesWithKeyword:(NSString *)keyword
                               completion:(void (^)(NSArray<LCMHNexusGameItem *> * _Nullable games, NSError * _Nullable error))completion;

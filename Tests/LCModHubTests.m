@@ -621,7 +621,12 @@ static void TestModManagerEndToEnd(NSURL *tmpDir) {
     NSURL *genZip = [tmpDir URLByAppendingPathComponent:@"diana_outfit.zip"];
     NSError *err = nil;
     NSData *pakPayload = [@"SILVERWOLF_OUTFIT_DATA" dataUsingEncoding:NSUTF8StringEncoding];
-    assert([LCMHZipArchive createZipAtURL:genZip fromEntries:@{@"Diana/silverwolf.pak": pakPayload} error:&err]);
+    NSMutableData *fakePng = [NSMutableData dataWithLength:1024];
+    ((uint8_t *)fakePng.mutableBytes)[0] = 0x89;
+    ((uint8_t *)fakePng.mutableBytes)[1] = 'P';
+    ((uint8_t *)fakePng.mutableBytes)[2] = 'N';
+    ((uint8_t *)fakePng.mutableBytes)[3] = 'G';
+    assert([LCMHZipArchive createZipAtURL:genZip fromEntries:@{@"Diana/silverwolf.pak": pakPayload, @"Diana/preview.png": fakePng} error:&err]);
 
     __block BOOL done = NO;
     __block LCMHModRecord *rec1 = nil;
@@ -632,8 +637,20 @@ static void TestModManagerEndToEnd(NSURL *tmpDir) {
     SpinUntilDone(&done, 15.0);
     assert(rec1 != nil && impErr == nil && rec1.enabled);
     assert([mgr modsForGameKey:genGame.gameKey].count == 1);
+    NSURL *localPrev = [mgr localPreviewImageURLForMod:rec1];
+    assert(localPrev != nil && [[NSData dataWithContentsOfURL:localPrev] isEqualToData:fakePng]);
     NSURL *deployedGenFile = [genGame.documentsURL URLByAppendingPathComponent:@"mods/silverwolf.pak"];
     assert([fm fileExistsAtPath:deployedGenFile.path]);
+
+    // Verify offline remote preview persistence API
+    done = NO;
+    __block NSURL *savedPrevURL = nil;
+    [mgr savePreviewImageData:fakePng remoteURL:@"https://staticdelivery.nexusmods.com/mods/test.jpg" forMod:rec1 completion:^(NSURL *u) {
+        savedPrevURL = u; done = YES;
+    }];
+    SpinUntilDone(&done, 10.0);
+    assert(savedPrevURL != nil && [rec1.previewImageUrl containsString:@"nexusmods.com"]);
+    assert([fm fileExistsAtPath:savedPrevURL.path]);
 
     done = NO;
     __block BOOL toggleOK = NO;
@@ -717,12 +734,12 @@ static void TestModManagerEndToEnd(NSURL *tmpDir) {
     SpinUntilDone(&done, 10.0);
     assert(toggleOK && [mgr modsForGameKey:guGame.gameKey].count == 0);
 
-    printf("  [PASS] LCMHModManager End-to-End (Generic + MHRise + MHGU import/toggle/delete, zero workQueue deadlock)\n");
+    printf("  [PASS] LCMHModManager End-to-End (Generic + MHRise + MHGU import/toggle/delete + preview image cache)\n");
 }
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.2.1 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.2.2 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -741,7 +758,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.2.1 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.2.2 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

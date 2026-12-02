@@ -389,6 +389,7 @@
                                              version:version
                                          nexusDomain:self.modItem.gameDomain
                                           nexusModId:self.modItem.modId
+                                     previewImageUrl:self.modItem.pictureUrl
                                             progress:^(NSString *statusText) {
         weakSelf.progressAlert.message = statusText;
     } completion:^(LCMHModRecord *record, NSError *error) {

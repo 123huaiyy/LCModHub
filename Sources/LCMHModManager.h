@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *version;
 @property (nonatomic, copy, nullable) NSString *nexusDomain;
 @property (nonatomic, assign) NSInteger nexusModId;
+@property (nonatomic, copy, nullable) NSString *previewImageUrl;       // Remote cover URL (Nexus/GB/TS/GH/MR)
+@property (nonatomic, copy, nullable) NSString *localPreviewImageName; // Offline cached file in staged folder (e.g. preview.img)
 @property (nonatomic, assign) BOOL enabled;
 @property (nonatomic, assign) NSTimeInterval installedAt;
 @property (nonatomic, assign) uint64_t sizeBytes;
@@ -71,8 +73,28 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<LCMHModRecord *> *)modsForGameKey:(NSString *)gameKey;
 - (NSUInteger)totalEnabledModCount;
 
-/// Imports a .zip, extracted folder, .pak, .nro, or cheat .txt into the specified game,
+/// Returns the local cached preview image file URL for an installed mod if present on disk.
+- (nullable NSURL *)localPreviewImageURLForMod:(LCMHModRecord *)record;
+
+/// Persists downloaded cover image bytes offline into the mod's staged directory and updates mods_library.json.
+- (void)savePreviewImageData:(NSData *)imageData
+                   remoteURL:(nullable NSString *)remoteURL
+                      forMod:(LCMHModRecord *)record
+                  completion:(nullable void (^)(NSURL * _Nullable savedFileURL))completion;
+
+/// Imports a .zip, .rar, .7z, extracted folder, .pak, .nro, or cheat .txt into the specified game,
 /// automatically running PC->Switch conversion when targeting MHRise!
+- (void)importModFromURL:(NSURL *)sourceURL
+                intoGame:(LCMHGameEntry *)game
+             displayName:(nullable NSString *)displayName
+                  author:(nullable NSString *)author
+                 version:(nullable NSString *)version
+             nexusDomain:(nullable NSString *)nexusDomain
+              nexusModId:(NSInteger)nexusModId
+         previewImageUrl:(nullable NSString *)previewImageUrl
+                progress:(nullable void (^)(NSString *statusText))progress
+              completion:(void (^)(LCMHModRecord * _Nullable record, NSError * _Nullable error))completion;
+
 - (void)importModFromURL:(NSURL *)sourceURL
                 intoGame:(LCMHGameEntry *)game
              displayName:(nullable NSString *)displayName

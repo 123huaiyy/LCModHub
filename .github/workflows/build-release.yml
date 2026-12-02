@@ -48,18 +48,17 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.md <<EOF
-          ## LCModHub ${TAG}（紧急修复：彻底修复下载完成导入瞬间闪退的队列死锁 Bug）
+          ## LCModHub ${TAG}（已装 Mod 封面缩略图 + 全屏双指缩放预览 + 旧档封面自动补全）
 
           独立 iOS \`arm64\` 全局 \`.dylib\` 模块（静态内置 \`libarchive 3.7.7\` + \`liblzma 5.6.4\`，100% Apple 系统库依赖、零方法交换、严格宿主守护）。
 
-          ### 本版关键修复 (${TAG})
-          - **彻底修复「下载完 Mod 导入瞬间闪退且列表里看不到 Mod」的致命 Bug**：
-            - 根因：\`LCMHModManager\` 在串行队列 \`workQueue\` 中执行导入、开关、移动顺序、删除时，内部嵌套调用了 \`effectiveAdapterForGame:\` / \`effectiveModSubdirForGame:\`，进而对同一串行队列触发 \`dispatch_sync\` 导致 iOS \`libdispatch\` 立即终止进程。
-            - 修复：改用 \`dispatch_queue_set_specific\` 识别当前队列，实现绝对无死锁的同步读取，并同步修复极速导入时的弹窗展示竞态；同时在 CI 中新增完整的 **\`LCMHModManager\` 端到端全链路单元测试**（真实跑完 通用目录 / MHRise / MHGU 的导入、启用、停用、重排、删除全流程）。
-          - **完整包含 v1.2.0 全部新特性**：
-            - ⚡ 内置类 Motrix（aria2）6 线程并发分片下载引擎（N网 Slow Download / 3DM / 游侠 / 9DM / 香蕉网等网页自动抓直链转交、实时网速/ETA、暂停续传、429/503 自动降速与分片微续传、一键复制直链与粘贴直链直下）。
-            - 🌐 全网主流 Mod 站大一统（N网 / 香蕉网 / GitHub Releases / Thunderstore / Modrinth 免登录直下 + 3DM / 游侠 / 9DM / GBAtemp / ModDB / CurseForge / mod.io + 自定义站点收藏夹）。
-            - 🛠️ 含 v1.1.1 iOS \`realpath\` 解压修复、MHRise \`FirstNatives\` 降级「🟡 仅PC需·转PAK绕过」、边缘世界/杀戮尖塔2/星露谷/空洞骑士 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
+          ### 本版新增 (${TAG})
+          - **🖼️ 「已装 Mod」列表全面加入圆角封面缩略图与全屏大图预览**：
+            - **工坊下载自动离线缓存封面**：从 N网 / 香蕉网 / Thunderstore / GitHub / Modrinth 下载安装 Mod 时，自动持久化保存官方封面图到本地暂存目录，断网也能秒显示。
+            - **本地 / 网页导入自动抓包内预览图**：从 3DM / 游侠 / 9DM / 本地压缩包导入时，自动扫描包内 \`preview.png\` / \`screenshot.jpg\` / \`About/Preview.png\` / \`cover\` 等预览图作为封面。
+            - **旧版已装 Mod 自动补全封面**：之前版本（如 v1.2.1）已装好的 N网 Mod 无需重装，更新打开后自动联网补回封面并离线缓存。
+            - **全屏双指缩放预览**：在「已装 Mod」里**直接点击左侧缩略图**（或点该行选择「🔍 查看封面大图预览」）即可全屏双指缩放查看高清封面图。
+          - **完整包含 v1.2.1 / v1.2.0 全部功能**：无死锁 Mod 管理器、类 Motrix 6 线程分片下载引擎（网页自动抓直链 + 断点续传 + 复制直链）、全网主流 Mod 站大一统、iOS \`realpath\` 解压修复、\`FirstNatives\` 降级与 C# 托管 \`.dll\` / \`Harmony\` 放宽判定。
 
           ### 包含文件
           - \`LCModHub.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 11 组宿主端到端单元测试通过）

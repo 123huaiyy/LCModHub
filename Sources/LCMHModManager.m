@@ -27,6 +27,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.version) d[@"version"] = self.version;
     if (self.nexusDomain) d[@"nexusDomain"] = self.nexusDomain;
     d[@"nexusModId"] = @(self.nexusModId);
+    if (self.previewImageUrl) d[@"previewImageUrl"] = self.previewImageUrl;
+    if (self.localPreviewImageName) d[@"localPreviewImageName"] = self.localPreviewImageName;
     d[@"enabled"] = @(self.enabled);
     d[@"installedAt"] = @(self.installedAt);
     d[@"sizeBytes"] = @(self.sizeBytes);
@@ -52,6 +54,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     r.version = [dict[@"version"] isKindOfClass:NSString.class] ? dict[@"version"] : nil;
     r.nexusDomain = [dict[@"nexusDomain"] isKindOfClass:NSString.class] ? dict[@"nexusDomain"] : nil;
     r.nexusModId = [dict[@"nexusModId"] integerValue];
+    r.previewImageUrl = [dict[@"previewImageUrl"] isKindOfClass:NSString.class] ? dict[@"previewImageUrl"] : nil;
+    r.localPreviewImageName = [dict[@"localPreviewImageName"] isKindOfClass:NSString.class] ? dict[@"localPreviewImageName"] : nil;
     r.enabled = [dict[@"enabled"] boolValue];
     r.installedAt = [dict[@"installedAt"] doubleValue];
     r.sizeBytes = [dict[@"sizeBytes"] unsignedLongLongValue];
@@ -360,7 +364,124 @@ static void * const kLCMHWorkQueueSpecificKey = (void *)&kLCMHWorkQueueSpecificK
     return c;
 }
 
-#pragma mark - Helpers
+#pragma mark - Helpers & Preview Image Detection
+
+static NSURL * _Nullable LCMHFindBestPreviewImageInDirectory(NSURL *dirURL) {
+    if (!dirURL) return nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:dirURL.path]) return nil;
+
+    NSString *rootPath = LCMHCanonicalExistingPath(dirURL);
+    NSString *rootPrefix = [rootPath hasSuffix:@"/"] ? rootPath : [rootPath stringByAppendingString:@"/"];
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:dirURL
+                                  includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLFileSizeKey]
+                                                     options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                errorHandler:nil];
+    NSURL *bestURL = nil;
+    NSInteger bestScore = NSIntegerMin;
+
+    for (NSURL *u in en) {
+        NSNumber *isReg = nil;
+        [u getResourceValue:&isReg forKey:NSURLIsRegularFileKey error:nil];
+        if (!isReg.boolValue) continue;
+
+        NSString *ext = u.pathExtension.lowercaseString;
+        if (![@[@"png", @"jpg", @"jpeg", @"webp"] containsObject:ext]) continue;
+
+        NSNumber *szNum = nil;
+        [u getResourceValue:&szNum forKey:NSURLFileSizeKey error:nil];
+        uint64_t sz = szNum.unsignedLongLongValue;
+        if (sz < 256 || sz > 16ULL * 1024ULL * 1024ULL) continue;
+
+        NSString *full = LCMHCanonicalExistingPath(u);
+        NSString *rel = [full hasPrefix:rootPrefix] ? [full substringFromIndex:rootPrefix.length] : u.lastPathComponent;
+        NSString *relLow = rel.lowercaseString;
+        NSString *nameLow = u.lastPathComponent.lowercaseString;
+
+        // Avoid raw internal game engine textures under natives/
+        if ([relLow hasPrefix:@"natives/"] || [relLow containsString:@"/natives/"]) continue;
+
+        NSInteger score = 0;
+        if ([nameLow containsString:@"preview"] || [nameLow containsString:@"screenshot"] ||
+            [nameLow containsString:@"cover"] || [nameLow containsString:@"banner"] ||
+            [nameLow containsString:@"thumb"] || [nameLow containsString:@"showcase"] ||
+            [relLow containsString:@"about/preview"]) {
+            score += 100;
+        } else if ([nameLow containsString:@"icon"] || [nameLow containsString:@"logo"]) {
+            score += 40;
+        }
+        NSUInteger depth = [[rel componentsSeparatedByString:@"/"] count];
+        if (depth <= 2) score += 20;
+        if (sz >= 8192) score += 15;
+
+        if (score > bestScore) {
+            bestScore = score;
+            bestURL = u;
+        }
+    }
+    return bestURL;
+}
+
+- (nullable NSURL *)localPreviewImageURLForMod:(LCMHModRecord *)record {
+    if (!record || record.gameKey.length == 0 || record.stagedFolderName.length == 0) return nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *staged = [self stagingURLForGameKey:record.gameKey stagedFolder:record.stagedFolderName];
+
+    if (record.localPreviewImageName.length > 0 && LCMHIsSafeRelativePath(record.localPreviewImageName)) {
+        NSURL *u = [staged URLByAppendingPathComponent:record.localPreviewImageName];
+        if ([fm fileExistsAtPath:u.path]) return u;
+    }
+    // Check standard cached filenames in staged dir
+    for (NSString *cand in @[@"preview.img", @"preview.jpg", @"preview.png", @"preview.webp"]) {
+        NSURL *u = [staged URLByAppendingPathComponent:cand];
+        if ([fm fileExistsAtPath:u.path]) return u;
+    }
+    // Fallback for already-installed mods (v1.2.1): scan staged payload/ for bundled preview image
+    NSURL *payload = [staged URLByAppendingPathComponent:@"payload" isDirectory:YES];
+    return LCMHFindBestPreviewImageInDirectory(payload);
+}
+
+- (void)savePreviewImageData:(NSData *)imageData
+                   remoteURL:(nullable NSString *)remoteURL
+                      forMod:(LCMHModRecord *)record
+                  completion:(nullable void (^)(NSURL * _Nullable))completion {
+    if (!record || imageData.length == 0) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+        return;
+    }
+    dispatch_async(self.workQueue, ^{
+        NSURL *staged = [self stagingURLForGameKey:record.gameKey stagedFolder:record.stagedFolderName];
+        [NSFileManager.defaultManager createDirectoryAtURL:staged withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *fname = @"preview.img";
+        NSURL *dst = [staged URLByAppendingPathComponent:fname];
+        BOOL ok = [imageData writeToURL:dst atomically:YES];
+        if (ok) {
+            record.localPreviewImageName = fname;
+            if (remoteURL.length > 0) record.previewImageUrl = remoteURL;
+            [self saveLibraryLocked];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(ok ? dst : nil);
+        });
+    });
+}
+
+- (void)cacheRemotePreviewInBackgroundForRecord:(LCMHModRecord *)record {
+    NSString *urlStr = record.previewImageUrl;
+    if (urlStr.length == 0 || record.localPreviewImageName.length > 0) return;
+    NSURL *u = [NSURL URLWithString:urlStr];
+    if (!u) return;
+    __weak typeof(self) weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (!err && data.length >= 256) {
+            [weakSelf savePreviewImageData:data remoteURL:urlStr forMod:record completion:^(NSURL *savedFileURL) {
+                if (savedFileURL) {
+                    [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:record.gameKey];
+                }
+            }];
+        }
+    }] resume];
+}
 
 static uint64_t LCMHDirectoryTotalBytes(NSURL *dirURL) {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -700,6 +821,28 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
               nexusModId:(NSInteger)nexusModId
                 progress:(nullable void (^)(NSString *))progress
               completion:(void (^)(LCMHModRecord * _Nullable, NSError * _Nullable))completion {
+    [self importModFromURL:sourceURL
+                  intoGame:game
+               displayName:displayName
+                    author:author
+                   version:version
+               nexusDomain:nexusDomain
+                nexusModId:nexusModId
+           previewImageUrl:nil
+                  progress:progress
+                completion:completion];
+}
+
+- (void)importModFromURL:(NSURL *)sourceURL
+                intoGame:(LCMHGameEntry *)game
+             displayName:(nullable NSString *)displayName
+                  author:(nullable NSString *)author
+                 version:(nullable NSString *)version
+             nexusDomain:(nullable NSString *)nexusDomain
+              nexusModId:(NSInteger)nexusModId
+         previewImageUrl:(nullable NSString *)previewImageUrl
+                progress:(nullable void (^)(NSString *))progress
+              completion:(void (^)(LCMHModRecord * _Nullable, NSError * _Nullable))completion {
     if (!sourceURL || !game) {
         if (completion) completion(nil, LCMHModError(1, @"参数无效"));
         return;
@@ -775,9 +918,27 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         record.version = version;
         record.nexusDomain = nexusDomain;
         record.nexusModId = nexusModId;
+        record.previewImageUrl = previewImageUrl.length > 0 ? previewImageUrl : nil;
         record.enabled = YES;
         record.installedAt = NSDate.date.timeIntervalSince1970;
         record.stagedFolderName = stagedName;
+
+        // Capture bundled preview image for local/web imports; prefer official Workshop cover art when provided
+        NSURL *bundledPreviewURL = (record.previewImageUrl.length == 0) ? LCMHFindBestPreviewImageInDirectory(extractedDir) : nil;
+        void (^attachPreviewLocked)(void) = ^{
+            if (bundledPreviewURL) {
+                NSString *ext = bundledPreviewURL.pathExtension.lowercaseString;
+                NSString *destName = ext.length ? [NSString stringWithFormat:@"preview.%@", ext] : @"preview.img";
+                NSURL *destImg = [stagedDir URLByAppendingPathComponent:destName];
+                [fm removeItemAtURL:destImg error:nil];
+                if ([fm copyItemAtURL:bundledPreviewURL toURL:destImg error:nil]) {
+                    record.localPreviewImageName = destName;
+                }
+            }
+            if (record.localPreviewImageName.length == 0 && record.previewImageUrl.length > 0) {
+                [self cacheRemotePreviewInBackgroundForRecord:record];
+            }
+        };
 
         if (adapter == LCMHModAdapterMHRise) {
             reportProgress(@"正在转换 PC 贴图 (.tex.28 -> Switch) 与路径映射…");
@@ -790,6 +951,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             }
             record.summary = rep.summaryText;
             record.warnings = [rep.warnings copy];
+            attachPreviewLocked();
             record.sizeBytes = LCMHDirectoryTotalBytes(stagedDir);
 
             [self.records addObject:record];
@@ -868,6 +1030,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             if (nroCount > 0) [parts addObject:[NSString stringWithFormat:@"Forge .nro 插件 %lu 个", (unsigned long)nroCount]];
             if (cheatCount > 0) [parts addObject:[NSString stringWithFormat:@"金手指 %lu 个", (unsigned long)cheatCount]];
             record.summary = [parts componentsJoinedByString:@" · "];
+            attachPreviewLocked();
             record.sizeBytes = LCMHDirectoryTotalBytes(stagedDir);
             record.mhguDeployedFolderName = LCMHSanitizeIdentifier(cleanName);
 
@@ -918,6 +1081,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             return;
         }
 
+        attachPreviewLocked();
         record.sizeBytes = LCMHDirectoryTotalBytes(stagedDir);
         NSError *depErr = nil;
         if (![self deployGenericRecordLocked:record enabled:YES forGame:game error:&depErr]) {
