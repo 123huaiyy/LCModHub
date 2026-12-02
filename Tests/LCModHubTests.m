@@ -626,7 +626,8 @@ static void TestModManagerEndToEnd(NSURL *tmpDir) {
     ((uint8_t *)fakePng.mutableBytes)[1] = 'P';
     ((uint8_t *)fakePng.mutableBytes)[2] = 'N';
     ((uint8_t *)fakePng.mutableBytes)[3] = 'G';
-    assert([LCMHZipArchive createZipAtURL:genZip fromEntries:@{@"Diana/silverwolf.pak": pakPayload, @"Diana/preview.png": fakePng} error:&err]);
+    NSDictionary *genEntries = @{@"Diana/silverwolf.pak": pakPayload, @"Diana/preview.png": fakePng};
+    assert([LCMHZipArchive createZipAtURL:genZip fromEntries:genEntries error:&err]);
 
     __block BOOL done = NO;
     __block LCMHModRecord *rec1 = nil;
