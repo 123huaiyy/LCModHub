@@ -75,6 +75,7 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     self = [super init];
     if (self) {
         _adapterOverride = -1;
+        _kpkaVersionOverride = -1;
     }
     return self;
 }
@@ -90,6 +91,7 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.thunderstoreName) d[@"thunderstoreName"] = self.thunderstoreName;
     if (self.customModSubdir) d[@"customModSubdir"] = self.customModSubdir;
     d[@"adapterOverride"] = @(self.adapterOverride);
+    if (self.kpkaVersionOverride >= 0) d[@"kpkaVersionOverride"] = @(self.kpkaVersionOverride);
     return d;
 }
 
@@ -105,6 +107,7 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     c.thunderstoreName = [dict[@"thunderstoreName"] isKindOfClass:NSString.class] ? dict[@"thunderstoreName"] : nil;
     c.customModSubdir = [dict[@"customModSubdir"] isKindOfClass:NSString.class] ? dict[@"customModSubdir"] : nil;
     c.adapterOverride = (dict[@"adapterOverride"] != nil) ? [dict[@"adapterOverride"] integerValue] : -1;
+    c.kpkaVersionOverride = (dict[@"kpkaVersionOverride"] != nil) ? [dict[@"kpkaVersionOverride"] integerValue] : -1;
     return c;
 }
 
@@ -873,8 +876,18 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         }
     }
 
+    // Auto-probe the game's installed RomFS/romfs.img & bundled overlays so patch slots and KPKA version
+    // never collide even across future Capcom game updates or brand-new Switch 2 RE Engine titles!
+    LCMHGameProbeResult *probe = LCMHProbeInstalledGame(game);
+    LCMHGameOverrideConfig *ov = self.gameOverrides[game.gameKey];
+    NSInteger kpkaOv = ov ? ov.kpkaVersionOverride : -1;
+    BOOL useV42 = (kpkaOv == 2) ? YES : (kpkaOv == 0) ? NO : (probe.isREEngine ? probe.usesKPKAv42 : isSwitch2);
+
     NSSet<NSString *> *oldSet = [NSSet setWithArray:oldManaged];
-    NSInteger minBasePatch = isSwitch2 ? 3 : 1; // PRAGMATA v196608 ships patch_002 + patch_003 -> patch_004+; MHRise 16.0.2 ships patch_001 -> patch_002+
+    NSInteger minBasePatch = isSwitch2 ? 3 : 1;
+    if (probe.isREEngine && probe.officialMaxPatchIndex > 0) {
+        minBasePatch = probe.officialMaxPatchIndex;
+    }
     NSInteger basePatch = (self.mhrisePatchIndex >= 2 && self.mhrisePatchIndex <= 99)
         ? self.mhrisePatchIndex
         : LCMHDetectSuggestedREEnginePatchIndex(game.documentsURL, oldSet, minBasePatch);
@@ -887,7 +900,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         NSString *mergedName = [NSString stringWithFormat:@"re_chunk_000.pak.patch_%03ld.pak", (long)nextPatch];
         NSURL *mergedURL = [modsDir URLByAppendingPathComponent:mergedName];
         NSError *packErr = nil;
-        if (!LCMHBuildMergedKPKAPakFromRootsEx(enabledPakRoots, mergedURL, self.mhriseUseDeflate, isSwitch2, &mergedFileCount, &packErr)) {
+        if (!LCMHBuildMergedKPKAPakFromRootsEx(enabledPakRoots, mergedURL, self.mhriseUseDeflate, useV42, &mergedFileCount, &packErr)) {
             if (error) *error = packErr ?: LCMHModError(11, @"打包 RE Engine KPKA 补丁失败");
             return NO;
         }
@@ -1563,6 +1576,125 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
             if (completion) completion(ok, ok ? msg : err.localizedDescription);
+        });
+    });
+}
+
+- (LCMHHealthReport *)runHealthCheckForGame:(LCMHGameEntry *)game {
+    __block LCMHHealthReport *report = nil;
+    [self performSyncOnWorkQueue:^{
+        LCMHModAdapterType ad = [self effectiveAdapterForGame:game];
+        NSString *subdir = [self effectiveModSubdirForGame:game];
+        LCMHGameOverrideConfig *ov = self.gameOverrides[game.gameKey];
+        NSInteger kpkaOv = ov ? ov.kpkaVersionOverride : -1;
+        NSArray<NSString *> *managed = self.mhriseManagedPaksByGame[game.gameKey] ?: @[];
+        NSMutableArray<NSURL *> *stagedDirs = [NSMutableArray array];
+        for (LCMHModRecord *r in self.records) {
+            if ([r.gameKey isEqualToString:game.gameKey] && r.enabled) {
+                [stagedDirs addObject:[self stagingURLForGameKey:game.gameKey stagedFolder:r.stagedFolderName]];
+            }
+        }
+        report = LCMHRunGameHealthCheck(game, ad, subdir, self.mhrisePatchIndex, kpkaOv, managed, stagedDirs);
+    }];
+    return report;
+}
+
+- (void)repairAndReprobeGame:(LCMHGameEntry *)game
+                  completion:(void (^)(BOOL, NSString * _Nullable))completion {
+    dispatch_async(self.workQueue, ^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        LCMHGameProbeResult *probe = LCMHProbeInstalledGame(game);
+        LCMHModAdapterType ad = [self effectiveAdapterForGame:game];
+        BOOL isRE = (ad == LCMHModAdapterMHRise || ad == LCMHModAdapterREEngineNSW2);
+        BOOL isSwitch2 = (ad == LCMHModAdapterREEngineNSW2);
+        NSMutableArray<NSString *> *actions = [NSMutableArray array];
+
+        // 1. If RomFS probe proves RE Engine platform mismatch on a manual override or legacy config, auto-fix it
+        BOOL settingsDirty = NO;
+        if (probe.isREEngine && (!isRE || probe.isSwitch2 != isSwitch2)) {
+            LCMHGameOverrideConfig *ov = self.gameOverrides[game.gameKey] ?: [LCMHGameOverrideConfig new];
+            ov.adapterOverride = probe.isSwitch2 ? LCMHModAdapterREEngineNSW2 : LCMHModAdapterMHRise;
+            if (probe.isSwitch2 && ov.customModSubdir.length == 0 &&
+                (game.defaultModSubdir.length == 0 || [game.defaultModSubdir isEqualToString:@"mods"])) {
+                ov.customModSubdir = @"mods/romfs";
+            }
+            self.gameOverrides[game.gameKey] = ov;
+            settingsDirty = YES;
+            ad = (LCMHModAdapterType)ov.adapterOverride;
+            isRE = YES;
+            isSwitch2 = probe.isSwitch2;
+            [actions addObject:isSwitch2 ? @"已根据 RomFS 修正为 Switch 2 RE 适配器" : @"已根据 RomFS 修正为 Switch 1 RE 适配器"];
+        }
+        if (probe.isREEngine && self.mhrisePatchIndex > 0 && probe.officialMaxPatchIndex > 0 &&
+            self.mhrisePatchIndex <= probe.officialMaxPatchIndex) {
+            self.mhrisePatchIndex = 0;
+            settingsDirty = YES;
+            [actions addObject:[NSString stringWithFormat:@"已解除撞上官方 patch_%03ld 的槽位锁定，改为自动避让", (long)probe.officialMaxPatchIndex]];
+        }
+        LCMHGameOverrideConfig *curOv = self.gameOverrides[game.gameKey];
+        if (probe.isREEngine && curOv && curOv.kpkaVersionOverride == 0 && probe.usesKPKAv42) {
+            curOv.kpkaVersionOverride = -1;
+            settingsDirty = YES;
+            [actions addObject:@"已将 KPKA 版本覆盖恢复为自动（KPKA v4.2）"];
+        }
+        if (settingsDirty) {
+            [self saveSettingsLocked];
+        }
+
+        // 2. Re-convert any legacy unconverted PC .tex files sitting in staged pak_root/
+        NSUInteger upgradedTex = 0;
+        if (isRE) {
+            for (LCMHModRecord *r in self.records) {
+                if (![r.gameKey isEqualToString:game.gameKey] || !r.enabled) continue;
+                NSURL *pakRoot = [[self stagingURLForGameKey:game.gameKey stagedFolder:r.stagedFolderName]
+                                  URLByAppendingPathComponent:@"pak_root" isDirectory:YES];
+                NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:pakRoot includingPropertiesForKeys:@[NSURLIsRegularFileKey] options:NSDirectoryEnumerationSkipsHiddenFiles errorHandler:nil];
+                for (NSURL *fileURL in en) {
+                    if (![fileURL.lastPathComponent.lowercaseString containsString:@".tex."]) continue;
+                    NSData *raw = [NSData dataWithContentsOfURL:fileURL];
+                    if (raw.length < 40 || memcmp(raw.bytes, "TEX\0", 4) != 0) continue;
+                    BOOL alreadySwiz = NO;
+                    NSData *conv = isSwitch2
+                        ? LCMHConvertPCTexNSW2ToSwitch2(raw, &alreadySwiz, nil)
+                        : LCMHConvertPCTex28ToSwitch(raw, &alreadySwiz, nil);
+                    if (conv && !alreadySwiz) {
+                        [conv writeToURL:fileURL atomically:YES];
+                        upgradedTex++;
+                    }
+                }
+            }
+            if (upgradedTex > 0) {
+                [actions addObject:[NSString stringWithFormat:@"已将 %lu 张旧版 PC 贴图升级转码为%@",
+                                    (unsigned long)upgradedTex, isSwitch2 ? @"Switch 2 NVN2" : @"Switch Tegra"]];
+            }
+        }
+
+        // 3. Rebuild deployment & ensure env.txt overlay
+        BOOL ok = YES;
+        NSString *deployMsg = nil;
+        NSError *err = nil;
+        if (isRE) {
+            ok = [self deployREEngineLockedForGame:game isSwitch2:isSwitch2 messageOut:&deployMsg error:&err];
+            if (deployMsg.length) [actions addObject:deployMsg];
+        } else if (ad == LCMHModAdapterSwitchOverlay && game.documentsURL) {
+            NSString *subdir = [self effectiveModSubdirForGame:game];
+            if (LCMHEnsureDmIOSEnvOverlay(game.documentsURL, subdir, &err)) {
+                [actions addObject:[NSString stringWithFormat:@"已校验并同步 env.txt (%@)", subdir]];
+            } else {
+                ok = NO;
+            }
+        } else {
+            [actions addObject:@"已完成目录与探测校验"];
+        }
+
+        NSString *summary = ok
+            ? (actions.count > 0 ? [actions componentsJoinedByString:@"\n"] : @"体检与修复完成，未发现需要改动项。")
+            : (err.localizedDescription ?: @"自动修复失败");
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
+            [NSNotificationCenter.defaultCenter postNotificationName:LCMHSettingsDidChangeNotification object:nil];
+            if (completion) completion(ok, summary);
         });
     });
 }

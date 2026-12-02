@@ -2,6 +2,7 @@
 #import "../Sources/LCMHCommon.h"
 #import "../Sources/LCMHZipArchive.h"
 #import "../Sources/LCMHREEngineConverter.h"
+#import "../Sources/LCMHGameAutoProbe.h"
 #import "../Sources/LCMHEventQuestUnlocker.h"
 #import "../Sources/LCMHModManager.h"
 #import "../Sources/LCMHDownloader.h"
@@ -1330,9 +1331,267 @@ static void TestPRAGMATAAndNonSwitchPipelines(NSURL *tmpDir) {
     printf("  [PASS] PRAGMATA NSW2 PAK+env.txt, RimWorld Port17, StS2 .pck, DarkestDungeon, & DmIOS Switch Overlay End-to-End\n");
 }
 
+static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSString *patchFileName) {
+    // DMROMFS1 layout: 32B header + payload blobs + 5 * 24B entries + UTF-8 string pool
+    // Entry 0: root dir (children 1..3)
+    // Entry 1: dir "natives" (child 4)
+    // Entry 2: file "re_chunk_000.pak"
+    // Entry 3: file patchFileName
+    // Entry 4: dir "NSW2"
+    NSMutableData *img = [NSMutableData dataWithLength:32];
+    uint64_t off0 = img.length;
+    [img appendData:basePak];
+    uint64_t off1 = img.length;
+    [img appendData:patchPak];
+    uint64_t ioff = img.length;
+
+    NSMutableData *pool = [NSMutableData data];
+    uint32_t (^addStr)(NSString *) = ^uint32_t(NSString *s) {
+        uint32_t pos = (uint32_t)pool.length;
+        NSData *utf8 = [s dataUsingEncoding:NSUTF8StringEncoding];
+        [pool appendData:utf8];
+        return pos;
+    };
+
+    uint32_t nRoot = addStr(@"");
+    uint32_t nNat = addStr(@"natives");
+    uint32_t nBase = addStr(@"re_chunk_000.pak");
+    uint32_t nPatch = addStr(patchFileName);
+    uint32_t nNsw2 = addStr(@"NSW2");
+
+    uint8_t ents[5 * 24];
+    memset(ents, 0, sizeof(ents));
+    void (^setEnt)(int, uint64_t, uint64_t, uint32_t, uint16_t, uint8_t) =
+        ^(int idx, uint64_t a, uint64_t b, uint32_t nameOff, uint16_t nlen, uint8_t type) {
+            uint8_t *e = ents + idx * 24;
+            t_wr64(e + 0, a);
+            t_wr64(e + 8, b);
+            t_wr32(e + 16, nameOff);
+            t_wr16(e + 20, nlen);
+            e[22] = type;
+            e[23] = 0;
+        };
+
+    setEnt(0, 1, 3, nRoot, 0, 0);
+    setEnt(1, 4, 1, nNat, 7, 0);
+    setEnt(2, off0, (uint64_t)basePak.length, nBase, 16, 1);
+    setEnt(3, off1, (uint64_t)patchPak.length, nPatch, (uint16_t)patchFileName.length, 1);
+    setEnt(4, 5, 0, nNsw2, 4, 0);
+
+    [img appendBytes:ents length:sizeof(ents)];
+    [img appendData:pool];
+
+    uint64_t isz = (uint64_t)sizeof(ents) + (uint64_t)pool.length;
+    uint8_t *hdr = (uint8_t *)img.mutableBytes;
+    memcpy(hdr, "DMROMFS1", 8);
+    t_wr64(hdr + 8, ioff);
+    t_wr64(hdr + 16, isz);
+    t_wr64(hdr + 24, 5ULL);
+    return img;
+}
+
+static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    NSError *err = nil;
+
+    // 1. Build a real KPKA v4.2 PAK containing an official Switch 2 NVN2 .tex.251111100 and pack into DMROMFS1 romfs.img
+    NSData *pcTex = BuildGDeflatePackedPC256x256BC7Tex();
+    BOOL alreadySwiz = NO;
+    NSData *officialSw2Tex = LCMHConvertPCTexNSW2ToSwitch2(pcTex, &alreadySwiz, &err);
+    assert(officialSw2Tex != nil && err == nil && !alreadySwiz);
+
+    NSURL *fakePakRoot = [tmpDir URLByAppendingPathComponent:@"probe_pak_root" isDirectory:YES];
+    NSURL *fakeTexURL = [fakePakRoot URLByAppendingPathComponent:@"natives/NSW2/char/hero.tex.251111100"];
+    [fm createDirectoryAtURL:fakeTexURL.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    assert([officialSw2Tex writeToURL:fakeTexURL atomically:YES]);
+
+    NSURL *basePakURL = [tmpDir URLByAppendingPathComponent:@"probe_base.pak"];
+    NSUInteger packedCnt = 0;
+    assert(LCMHBuildMergedKPKAPakFromRootsEx(@[fakePakRoot], basePakURL, NO, YES, &packedCnt, &err));
+    assert(packedCnt == 1);
+    NSData *basePakData = [NSData dataWithContentsOfURL:basePakURL];
+    assert(basePakData.length > 64);
+
+    // Brand-new UNKNOWN Capcom Switch 2 Title ID (never hardcoded in built-in rules!)
+    LCMHGameEntry *unknownRE = [LCMHGameEntry new];
+    unknownRE.gameKey = [NSString stringWithFormat:@"test_probe_re_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    unknownRE.bundleURL = [tmpDir URLByAppendingPathComponent:@"UnknownCapcom.app" isDirectory:YES];
+    unknownRE.folderName = @"UnknownCapcom.app";
+    unknownRE.bundleId = @"org.nxnative.0400999988880000";
+    unknownRE.displayName = @"Unknown Future RE9";
+    unknownRE.documentsURL = [tmpDir URLByAppendingPathComponent:@"unknown_re_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:unknownRE.bundleURL withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtURL:unknownRE.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSData *romfsImg = BuildSyntheticDmRomFSImage(basePakData, basePakData, @"re_chunk_000.pak.patch_004.pak");
+    NSURL *romfsURL = [unknownRE.documentsURL URLByAppendingPathComponent:@"romfs.img"];
+    assert([romfsImg writeToURL:romfsURL atomically:YES]);
+
+    LCMHGameProbeResult *probe = LCMHProbeInstalledGame(unknownRE);
+    assert(probe.foundRomFS && probe.romFSIsImage);
+    assert(probe.isREEngine && probe.isSwitch2);
+    assert(probe.kpkaMajor == 4 && probe.kpkaMinor == 2 && probe.kpkaFeature == 0x20 && probe.usesKPKAv42);
+    assert(probe.officialMaxPatchIndex == 4 && probe.suggestedPatchIndex == 5);
+    assert(probe.probedTexVersion == 251111100U && probe.probedTexSwizzle == 3 && probe.probedTexMarker == 0x000100C9U);
+
+    // Verify classifyGameEntry auto-detects unknown Switch 2 RE Engine purely via RomFS probe!
+    [LCMHHostBridge classifyGameEntry:unknownRE infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(unknownRE.defaultAdapter == LCMHModAdapterREEngineNSW2);
+    assert([unknownRE.defaultModSubdir isEqualToString:@"mods/romfs"]);
+    assert([unknownRE.switchTitleId isEqualToString:@"0400999988880000"]);
+
+    // Verify bundled <App>/dm/* overlay patch_006 bumps officialMaxPatchIndex to 6 -> suggestedPatchIndex 7!
+    NSURL *bundledOvDir = [unknownRE.bundleURL URLByAppendingPathComponent:@"dm/pragmata-textures" isDirectory:YES];
+    [fm createDirectoryAtURL:bundledOvDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *bundledPatch6 = [bundledOvDir URLByAppendingPathComponent:@"re_chunk_000.pak.patch_006.pak"];
+    assert([basePakData writeToURL:bundledPatch6 atomically:YES]);
+    LCMHGameProbeResult *probeWithOv = LCMHProbeInstalledGame(unknownRE);
+    assert(probeWithOv.hasBundledOverlay && probeWithOv.officialMaxPatchIndex == 6 && probeWithOv.suggestedPatchIndex == 7);
+    [fm removeItemAtURL:bundledOvDir error:nil]; // Remove for self-heal test below (back to patch_004 -> 005)
+
+    // 2. Unknown non-Switch game directory sniffer (BepInEx/plugins & Godot .pck)
+    LCMHGameEntry *unknownUnity = [LCMHGameEntry new];
+    unknownUnity.bundleURL = [tmpDir URLByAppendingPathComponent:@"IndieUnity.app" isDirectory:YES];
+    unknownUnity.folderName = @"IndieUnity.app";
+    unknownUnity.bundleId = @"com.indie.unknownunity";
+    unknownUnity.displayName = @"Unknown Indie Unity";
+    unknownUnity.documentsURL = [tmpDir URLByAppendingPathComponent:@"unknown_unity_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:[unknownUnity.documentsURL URLByAppendingPathComponent:@"BepInEx/plugins" isDirectory:YES]
+         withIntermediateDirectories:YES attributes:nil error:nil];
+    [LCMHHostBridge classifyGameEntry:unknownUnity infoPlist:@{@"CFBundleExecutable": @"IndieUnity"}];
+    assert(unknownUnity.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([unknownUnity.defaultModSubdir isEqualToString:@"BepInEx/plugins"]);
+
+    LCMHGameEntry *unknownGodot = [LCMHGameEntry new];
+    unknownGodot.bundleURL = [tmpDir URLByAppendingPathComponent:@"IndieGodot.app" isDirectory:YES];
+    unknownGodot.folderName = @"IndieGodot.app";
+    unknownGodot.bundleId = @"com.indie.unknowngodot";
+    unknownGodot.displayName = @"Unknown Indie Godot";
+    unknownGodot.documentsURL = [tmpDir URLByAppendingPathComponent:@"unknown_godot_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:unknownGodot.bundleURL withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm createDirectoryAtURL:unknownGodot.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"GDPC_MOCK" writeToURL:[unknownGodot.bundleURL URLByAppendingPathComponent:@"game.pck"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [LCMHHostBridge classifyGameEntry:unknownGodot infoPlist:@{@"CFBundleExecutable": @"GodotRunner"}];
+    assert(unknownGodot.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([unknownGodot.defaultModSubdir isEqualToString:@"mods"]);
+
+    // 3. Hot-updatable remote profiles.json parser + path-traversal rejection + matcher
+    NSString *sampleProfilesJSON =
+        @"{\"schema\":1,\"profiles\":["
+         "{\"match\":\"0400999988880000\",\"adapter\":\"re_nsw2\",\"modSubdir\":\"mods/romfs\","
+          "\"nexusDomain\":\"residentevil9\",\"nexusGameId\":9999,\"kpkaVersion\":2,\"minBasePatch\":4},"
+         "{\"match\":\"unsafe_game\",\"adapter\":\"subfolder\",\"modSubdir\":\"../../etc/passwd\"}"
+        "]}";
+    NSError *profErr = nil;
+    NSArray<LCMHRemoteGameProfile *> *parsedProfs =
+        LCMHParseRemoteProfilesJSONData([sampleProfilesJSON dataUsingEncoding:NSUTF8StringEncoding], &profErr);
+    assert(profErr == nil && parsedProfs.count == 2);
+    LCMHRemoteGameProfile *mRE9 = LCMHMatchRemoteProfile(@"org.nxnative.0400999988880000 unknown", parsedProfs);
+    assert(mRE9 != nil && mRE9.adapter == LCMHModAdapterREEngineNSW2 && [mRE9.nexusDomain isEqualToString:@"residentevil9"] && mRE9.kpkaVersion == 2);
+    LCMHRemoteGameProfile *mUnsafe = LCMHMatchRemoteProfile(@"unsafe_game", parsedProfs);
+    assert(mUnsafe != nil && mUnsafe.modSubdir == nil); // Path traversal safely rejected!
+
+    // 4. End-to-end Health Check & One-Tap Self-Heal (unconverted PC .tex + slot collision + KPKA v4.0 + missing env.txt)
+    NSDictionary *modEntries = @{
+        @"natives/stm/character/hero/suit.tex.251111100": pcTex,
+    };
+    NSURL *modZip = [tmpDir URLByAppendingPathComponent:@"re9_suit.zip"];
+    assert([LCMHZipArchive createZipAtURL:modZip fromEntries:modEntries error:&err]);
+
+    __block BOOL done = NO;
+    __block LCMHModRecord *rec = nil;
+    __block NSError *impErr = nil;
+    [mgr importModFromURL:modZip intoGame:unknownRE displayName:@"Hero Suit" author:@"Tester" version:@"1.0" nexusDomain:@"residentevil9" nexusModId:1 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        rec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(rec != nil && impErr == nil && rec.enabled);
+
+    // Initially auto-probed official patch_004 -> deployed to collision-free patch_005.pak (KPKA v4.2)!
+    NSURL *patch5URL = [unknownRE.documentsURL URLByAppendingPathComponent:@"mods/romfs/re_chunk_000.pak.patch_005.pak"];
+    assert([fm fileExistsAtPath:patch5URL.path]);
+
+    // Now intentionally break 4 things to simulate legacy v1.3.0 upgrade + game update collision:
+    // (a) Overwrite staged tex with unconverted PC GDeflate tex
+    NSURL *stagedTex = [[[LCMHStagingRootURL() URLByAppendingPathComponent:LCMHSanitizeIdentifier(unknownRE.gameKey) isDirectory:YES]
+                          URLByAppendingPathComponent:LCMHSanitizeIdentifier(rec.stagedFolderName) isDirectory:YES]
+                         URLByAppendingPathComponent:@"pak_root/natives/NSW2/character/hero/suit.tex.251111100"];
+    assert([fm fileExistsAtPath:stagedTex.path]);
+    assert([pcTex writeToURL:stagedTex atomically:YES]);
+
+    // (b) Force colliding slot 4 + wrong KPKA v4.0 override and rebuild
+    mgr.mhrisePatchIndex = 4;
+    LCMHGameOverrideConfig *badOv = [mgr overrideConfigForGameKey:unknownRE.gameKey];
+    badOv.kpkaVersionOverride = 0; // force v4.0
+    [mgr setOverrideConfig:badOv forGameKey:unknownRE.gameKey];
+    done = NO;
+    [mgr rebuildMHRiseDeploymentForGame:unknownRE completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }];
+    SpinUntilDone(&done, 15.0);
+
+    NSURL *patch4URL = [unknownRE.documentsURL URLByAppendingPathComponent:@"mods/romfs/re_chunk_000.pak.patch_004.pak"];
+    assert([fm fileExistsAtPath:patch4URL.path]);
+    LCMHKPKAInfo badInfo = LCMHInspectKPKAPakAtURL(patch4URL);
+    assert(badInfo.valid && badInfo.minorVersion == 0);
+
+    // (c) Delete env.txt and write a log.txt showing launcher clobber
+    [fm removeItemAtURL:[unknownRE.documentsURL URLByAppendingPathComponent:@"env.txt"] error:nil];
+    [@"boot: env DM_ROMFS_OVERLAY=/app/dm/pragmata-textures\nselective scene textures enabled\n"
+        writeToURL:[unknownRE.documentsURL URLByAppendingPathComponent:@"log.txt"]
+        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    // Run Health Check -> must detect errors & warnings and offer Auto-Repair!
+    LCMHHealthReport *badReport = [mgr runHealthCheckForGame:unknownRE];
+    assert(badReport.errorCount >= 2);   // missing env.txt + slot collision with official patch_004
+    assert(badReport.warningCount >= 2); // KPKA v4.0 + unconverted PC .tex + log warning
+    assert(badReport.canAutoRepair);
+
+    // Trigger One-Tap Self-Heal!
+    __block BOOL healOK = NO;
+    done = NO;
+    [mgr repairAndReprobeGame:unknownRE completion:^(BOOL ok, NSString *msg) {
+        healOK = ok;
+        done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(healOK);
+
+    // Verify all 4 issues are automatically fixed!
+    assert(![fm fileExistsAtPath:patch4URL.path]); // Colliding patch_004 removed
+    assert([fm fileExistsAtPath:patch5URL.path]);  // Migrated to collision-free patch_005!
+    LCMHKPKAInfo goodInfo = LCMHInspectKPKAPakAtURL(patch5URL);
+    assert(goodInfo.valid && goodInfo.majorVersion == 4 && goodInfo.minorVersion == 2 && goodInfo.feature == 0x20);
+
+    NSData *repairedTex = [NSData dataWithContentsOfURL:stagedTex];
+    assert(repairedTex.length >= 40 && memcmp(repairedTex.bytes, "TEX\0", 4) == 0);
+    assert(t_rd32((const uint8_t *)repairedTex.bytes + 20) == 3U);          // Switch 2 NVN2 swizzle=3
+    assert((t_rd32((const uint8_t *)repairedTex.bytes + 28) & 0x4000U) == 0); // GDeflate unpacked
+    assert(t_rd32((const uint8_t *)repairedTex.bytes + 36) == 0x000100C9U); // Switch 2 marker
+
+    NSString *healedEnv = [NSString stringWithContentsOfURL:[unknownRE.documentsURL URLByAppendingPathComponent:@"env.txt"]
+                                                   encoding:NSUTF8StringEncoding error:nil];
+    assert([healedEnv containsString:@"DM_ROMFS_OVERLAY=mods/romfs"]);
+
+    // Simulate clean relaunch log and re-run health check -> 0 errors, 0 warnings!
+    [@"[LCModHub] Restored DM_ROMFS_OVERLAY=/var/docs/mods/romfs\n"
+        writeToURL:[unknownRE.documentsURL URLByAppendingPathComponent:@"log.txt"]
+        atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    LCMHHealthReport *cleanReport = [mgr runHealthCheckForGame:unknownRE];
+    assert(cleanReport.errorCount == 0 && cleanReport.warningCount == 0);
+
+    // Clean up test mod & restore auto patch index
+    mgr.mhrisePatchIndex = 0;
+    [mgr saveSettings];
+    done = NO;
+    [mgr deleteMod:rec forGame:unknownRE completion:^(BOOL ok, NSString *m) { done = YES; }];
+    SpinUntilDone(&done, 10.0);
+
+    printf("  [PASS] Zero-Hardcode DMROMFS1/KPKA Auto-Probe, Folder Sniffer, Remote profiles.json & One-Tap Self-Heal\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.3.1 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.4.0 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -1346,6 +1605,7 @@ int main(int argc, const char * argv[]) {
         TestGDeflateAndSwitch2Textures();
         TestDmIOSOverlayGuardMerge();
         TestPRAGMATAAndNonSwitchPipelines(tmpDir);
+        TestAutoProbeAndSelfHeal(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -1355,7 +1615,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.3.1 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.4.0 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

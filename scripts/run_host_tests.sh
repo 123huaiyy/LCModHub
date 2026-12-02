@@ -17,6 +17,7 @@ xcrun clang \
   "$PROJECT_DIR/Sources/LCMHCommon.m" \
   "$PROJECT_DIR/Sources/LCMHZipArchive.m" \
   "$PROJECT_DIR/Sources/LCMHREEngineConverter.m" \
+  "$PROJECT_DIR/Sources/LCMHGameAutoProbe.m" \
   "$PROJECT_DIR/Sources/LCMHEventQuestUnlocker.m" \
   "$PROJECT_DIR/Sources/LCMHHostBridge.m" \
   "$PROJECT_DIR/Sources/LCMHModManager.m" \

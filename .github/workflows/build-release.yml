@@ -48,22 +48,25 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（识质存在 Switch 2 纹理自动转码 + GDeflate 解压 + 启动器挂载保护）
+          ## LCModHub __TAG__（零硬编码自探测引擎 + 机内 Mod 体检自愈 + 在线规则库热更新）
 
           独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态）。
 
           ### 本版新增 (__TAG__)
-          - **🎨 识质存在（PRAGMATA / Switch 2）PC 贴图全自动本机转码**：
-            - **内置纯 C DirectStorage GDeflate v1 解压器**：自动解包 PC Steam Mod 中 `flags & 0x4000` 压缩的 `.tex.251111100`（32 路并行 DEFLATE64），彻底解决 PC 贴图未解压导致的贴图异常/变紫问题。
-            - **Switch 2 原生 NVN2 Block-Linear 重排**：自动将 PC 线性贴图重排为 Switch 2 原生 `swizzle=3`、`marker=0x000100C9`、Switch 2 GOB 序列（`kox2/koy2`）、`padded % 512 == 0`、Mip 截止至 `8x8` 并裁剪尾部零字节，支持 BC7/BC1/BC4/BC5/RGBA8 等全部常用格式。
-            - **原生 KPKA v4.2 补丁打包**：识质存在（NSW2）补丁升级为与官方完全一致的 `KPKA v4.2 (feature=0x20)`，且旧版已导入的 PC 贴图在重新部署时会自动无缝转码升级。
-          - **🛡️ DmIOS / 识质存在无损版启动器 `DM_ROMFS_OVERLAY` 挂载保护**：
-            - 修复新版识质存在 IPA（双档场景贴图 / 插帧预算保护 / 无损可见性验证 / 无损性能测试版）启动器点「开始游戏」时调用 `unsetenv("DM_ROMFS_OVERLAY")` 清空 `Documents/env.txt` 挂载配置导致 Mod 失效的问题。
-            - 游戏正式挂载 RomFS 前自动将 `Documents/env.txt` 中的 `mods/romfs` 置顶合并回 `DM_ROMFS_OVERLAY`，同时完整保留 IPA 自带的 `pragmata-textures` 场景贴图优化层（互不冲突）。
-          - **完整保留 v1.3.0 / v1.2.2 全部功能**：全平台非 Switch 移植游戏适配器（边缘世界 / 杀戮尖塔 2 / 暗黑地牢 / 星露谷 / 空洞骑士）、已装 Mod 封面缩略图与双指缩放预览、6 线程分片下载引擎、MHRise PC->Switch 纹理转换与活动任务解锁。
+          - **🔍 零硬编码 RomFS / `romfs.img` / PAK / 贴图头自探测引擎 (`LCMHGameAutoProbe`)**：
+            - 自动解析游戏已安装的 `Documents/romfs.img`（`DMROMFS1` 索引头，`pread` 毫秒级零内存拷贝）与解包 `romfs/` 目录及 `<App>/dm/*` 内置优化层。
+            - **未来任何 Capcom / RE Engine 新游戏与大版本更新免升级自适配**：自动识别 Switch 1 vs Switch 2、KPKA `v4.0` vs `v4.2 (0x20)`、自动读取官方最大 `patch_NNN` 并始终将 Mod 槽位顺延到 `officialMax + 1`（彻底杜绝撞槽失效），并抽样官方 `.tex` 贴图头校验格式。
+          - **📁 未知非 Switch 移植游戏目录自动嗅探**：
+            - 对规则库里从未登记过的 Unity (`BepInEx/plugins`)、Godot (`.pck`)、Monogame / 独立移植游戏 (`game/Mods`、`data/game/mods`、`<GameDir>/Mods`) 自动嗅探目录与子目录适配器，无需手动敲路径。
+          - **🩺 机内「Mod 体检与一键自愈」+ 单游戏 KPKA 版本覆盖**：
+            - 一键扫描游戏数据容器、本体 RomFS 自动探测结论、`Documents/env.txt` 挂载配置、最近启动日志 `Documents/log.txt`、补丁包 KPKA 版本与官方槽位冲突、以及暂存区里残留的旧版未转码 PC 贴图。
+            - 点击「一键自愈」自动修正错误适配器、升级旧版 PC 贴图为 Switch 2 原生 NVN2 格式、自动避让官方槽位重打包 KPKA v4.2 并同步 `env.txt`。
+          - **☁️ 免重新编译在线规则库热更新 (`profiles.json`)**：
+            - 仓库根目录托管轻量 `profiles.json`，App 内「设置与适配 -> 同步在线适配规则库」一键拉取并校验缓存至本地，后续新增游戏或修改 N 网/GameBanana 映射无需重装 `.dylib`。
+          - **完整保留 v1.3.1 / v1.3.0 全部能力**：识质存在（Switch 2）内置纯 C DirectStorage GDeflate 解压 + NVN2 贴图自动转码 + DmIOS 启动器 `DM_ROMFS_OVERLAY` 挂载保护、边缘世界/杀戮尖塔 2/暗黑地牢/星露谷等全平台适配器、封面预览与 6 线程分片下载引擎。
 
           ### 包含文件
-          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 15 组宿主端到端单元测试通过）
+          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 16 组宿主端到端单元测试通过）
           - `SHA256SUMS.txt`：SHA-256 校验和
           EOF
           sed "s/^          //; s/__TAG__/${TAG}/g" dist/release_notes.raw.md > dist/release_notes.md

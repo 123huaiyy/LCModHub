@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "LCMHHostBridge.h"
+#import "LCMHGameAutoProbe.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -34,7 +35,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *thunderstoreSlug;
 @property (nonatomic, copy, nullable) NSString *thunderstoreName;
 @property (nonatomic, copy, nullable) NSString *customModSubdir;
-@property (nonatomic, assign) NSInteger adapterOverride; // -1 = auto, else LCMHModAdapterType
+@property (nonatomic, assign) NSInteger adapterOverride;     // -1 = auto, else LCMHModAdapterType
+@property (nonatomic, assign) NSInteger kpkaVersionOverride; // -1 = auto-probe, 0 = v4.0, 2 = v4.2
 - (NSDictionary *)toDictionary;
 + (instancetype)fromDictionary:(NSDictionary *)dict;
 @end
@@ -122,6 +124,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// Rebuilds the unified RE Engine KPKA patch .pak (MHRise Switch 1 or PRAGMATA Switch 2) + merged cheats for the given game.
 - (void)rebuildMHRiseDeploymentForGame:(LCMHGameEntry *)game
                             completion:(void (^)(BOOL success, NSString * _Nullable message))completion;
+
+/// Runs an on-device Mod Health Check (RomFS probe, env.txt, last launch log.txt, PAK version/slot, unconverted PC textures).
+- (LCMHHealthReport *)runHealthCheckForGame:(LCMHGameEntry *)game;
+
+/// One-tap self-heal: re-probes RomFS/PAK, upgrades any legacy unconverted PC .tex files in staged mods,
+/// rebuilds collision-free KPKA patch, and ensures Documents/env.txt overlay mounting.
+- (void)repairAndReprobeGame:(LCMHGameEntry *)game
+                  completion:(void (^)(BOOL success, NSString * _Nullable summary))completion;
 
 @end
 

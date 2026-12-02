@@ -51,6 +51,7 @@ xcrun --sdk iphoneos clang \
   Sources/LCMHCommon.m \
   Sources/LCMHZipArchive.m \
   Sources/LCMHREEngineConverter.m \
+  Sources/LCMHGameAutoProbe.m \
   Sources/LCMHEventQuestUnlocker.m \
   Sources/LCMHHostBridge.m \
   Sources/LCMHModManager.m \

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "updated": "2026-12-03",
+  "profiles": [
+    {
+      "match": "0400c76024710000",
+      "adapter": "re_nsw2",
+      "modSubdir": "mods/romfs",
+      "nexusDomain": "pragmata",
+      "nexusGameName": "PRAGMATA",
+      "kpkaVersion": 2,
+      "minBasePatch": 3,
+      "engineBadge": "PRAGMATA · Switch 2 RE (自动探测)"
+    },
+    {
+      "match": "0100559011740000",
+      "adapter": "mhrise",
+      "modSubdir": "mods",
+      "nexusDomain": "monsterhunterrise",
+      "nexusGameName": "Monster Hunter Rise",
+      "nexusGameId": 4095,
+      "gameBananaGameId": 8898,
+      "gameBananaGameName": "Monster Hunter Rise",
+      "kpkaVersion": 0,
+      "minBasePatch": 1,
+      "engineBadge": "MHRise · PC自动转Switch"
+    },
+    {
+      "match": "residentevil",
+      "adapter": "re_nsw2",
+      "modSubdir": "mods/romfs",
+      "engineBadge": "RE Engine · 自动探测"
+    },
+    {
+      "match": "streetfighter6",
+      "adapter": "re_nsw2",
+      "modSubdir": "mods/romfs",
+      "nexusDomain": "streetfighter6",
+      "nexusGameName": "Street Fighter 6",
+      "engineBadge": "SF6 · Switch 2 RE (自动探测)"
+    }
+  ]
+}

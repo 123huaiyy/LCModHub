@@ -2,6 +2,7 @@
 #import "LCMHCommon.h"
 #import "LCMHZipArchive.h"
 #import "LCMHHostBridge.h"
+#import "LCMHGameAutoProbe.h"
 #import "LCMHModManager.h"
 #import "LCMHNexusClient.h"
 #import "LCMHDownloader.h"
@@ -1415,17 +1416,17 @@
         if (section == 0) {
             if (!self.selectedGame) return 1;
             LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.selectedGame];
-            if (ad == LCMHModAdapterMHRise) return 3;       // Status + Event Quest Unlocker + Rebuild PAK
-            if (ad == LCMHModAdapterREEngineNSW2) return 2; // Status + Rebuild NSW2 PAK
-            if (ad == LCMHModAdapterMHGU) return 2;         // Status + Event Quest Unlocker
-            return 1;
+            if (ad == LCMHModAdapterMHRise) return 4;       // Status + Health/Repair + Event Quest Unlocker + Rebuild PAK
+            if (ad == LCMHModAdapterREEngineNSW2) return 3; // Status + Health/Repair + Rebuild NSW2 PAK
+            if (ad == LCMHModAdapterMHGU) return 3;         // Status + Health/Repair + Event Quest Unlocker
+            return 2;                                       // Status + Health/Repair
         }
         return MAX(1, (NSInteger)self.installedMods.count);
     }
-    if (section == 0) return 4;
-    if (section == 1) return 2;
+    if (section == 0) return 5;
+    if (section == 1) return 3;
     if (section == 2) return 3;
-    return 4;
+    return 5;
 }
 
 - (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -1515,7 +1516,17 @@
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return c;
         }
-        if (indexPath.row == 1 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
+        if (indexPath.row == 1) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            c.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
+            c.textLabel.textColor = UIColor.systemGreenColor;
+            c.textLabel.text = @"🩺 Mod 体检与一键自愈（自动探测引擎 / 日志 / 贴图）";
+            c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            c.detailTextLabel.text = @"自动检查游戏本体 RomFS、补丁槽位、env.txt、log.txt 与未转码 PC 贴图";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return c;
+        }
+        if (indexPath.row == 2 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
             UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
             c.textLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightBold];
             c.textLabel.textColor = UIColor.systemIndigoColor;
@@ -1667,9 +1678,14 @@
                                      (ad == LCMHModAdapterSwitchOverlay) ? @"Switch覆盖" :
                                      (ad == LCMHModAdapterModSubfolder) ? @"独立子目录" : @"通用目录";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else {
+        } else if (indexPath.row == 3) {
             c.textLabel.text = @"自定义游戏内目标目录";
             c.detailTextLabel.text = self.selectedGame ? [NSString stringWithFormat:@"Documents/%@", [mgr effectiveModSubdirForGame:self.selectedGame]] : @"-";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else {
+            c.textLabel.text = @"🩺 Mod 体检与一键自愈";
+            c.textLabel.textColor = UIColor.systemGreenColor;
+            c.detailTextLabel.text = @"探测 RomFS / 日志";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
         return c;
@@ -1678,7 +1694,13 @@
     if (indexPath.section == 1) {
         if (indexPath.row == 0) {
             c.textLabel.text = @"RE Engine PAK Patch 槽位";
-            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2) ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex] : @"自动（崛起002 / PRAGMATA 004）";
+            c.detailTextLabel.text = (mgr.mhrisePatchIndex >= 2) ? [NSString stringWithFormat:@"patch_%03ld.pak", (long)mgr.mhrisePatchIndex] : @"自动（读本体 RomFS 探测）";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 1) {
+            c.textLabel.text = @"KPKA 补丁版本";
+            LCMHGameOverrideConfig *ov = self.selectedGame ? [mgr overrideConfigForGameKey:self.selectedGame.gameKey] : nil;
+            NSInteger kv = ov ? ov.kpkaVersionOverride : -1;
+            c.detailTextLabel.text = (kv == 2) ? @"强制 v4.2 (Switch 2)" : (kv == 0) ? @"强制 v4.0 (Switch 1)" : @"自动探测（推荐）";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"PAK 启用 DEFLATE 压缩（省空间）";
@@ -1713,9 +1735,14 @@
         c.detailTextLabel.text = [NSString stringWithFormat:@"v%@ (%@)", LCMHVersionString, LCMHBuildCommit()];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.row == 1) {
-        c.textLabel.text = @"重置「Mod」悬浮按钮位置";
+        c.textLabel.text = @"☁️ 同步在线适配规则库 (profiles.json)";
+        NSUInteger cachedCnt = LCMHLoadCachedRemoteProfiles().count;
+        c.detailTextLabel.text = cachedCnt > 0 ? [NSString stringWithFormat:@"已缓存 %lu 条", (unsigned long)cachedCnt] : @"热更新无需重装";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (indexPath.row == 2) {
+        c.textLabel.text = @"重置「Mod」悬浮按钮位置";
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (indexPath.row == 3) {
         c.textLabel.text = @"查看 / 复制运行诊断日志";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
@@ -1773,7 +1800,9 @@
         if (indexPath.section == 0) {
             if (indexPath.row == 0) {
                 [self openCurrentGameModsFolder];
-            } else if (indexPath.row == 1 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
+            } else if (indexPath.row == 1) {
+                [self presentHealthCheckAndRepair];
+            } else if (indexPath.row == 2 && (ad == LCMHModAdapterMHGU || ad == LCMHModAdapterMHRise)) {
                 [self openEventQuestUnlocker];
             } else if (self.selectedGame) {
                 NSString *busyMsg = (ad == LCMHModAdapterREEngineNSW2)
@@ -1797,8 +1826,10 @@
         else if (indexPath.row == 1) { [self presentGamePickerForSource:LCMHWorkshopSourceGameBanana]; }
         else if (indexPath.row == 2) [self pickAdapterOverride];
         else if (indexPath.row == 3) [self editCustomSubdir];
-    } else if (indexPath.section == 1 && indexPath.row == 0) {
-        [self pickMHRisePatchSlot];
+        else if (indexPath.row == 4) [self presentHealthCheckAndRepair];
+    } else if (indexPath.section == 1) {
+        if (indexPath.row == 0) [self pickMHRisePatchSlot];
+        else if (indexPath.row == 1) [self pickKPKAVersionOverride];
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) [self pickDownloaderConcurrency];
         else if (indexPath.row == 1) [self editNexusApiKey];
@@ -1822,16 +1853,18 @@
                 }
             }];
         } else if (indexPath.row == 1) {
+            [self syncRemoteProfilesTapped];
+        } else if (indexPath.row == 2) {
             if (self.onRequestResetFloatingButton) self.onRequestResetFloatingButton();
             [self showAlertTitle:@"已重置" message:@"「Mod」悬浮按钮已恢复到右侧默认位置。"];
-        } else if (indexPath.row == 2) {
+        } else if (indexPath.row == 3) {
             NSString *logs = LCMHReadRecentLogs(16 * 1024);
             UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"LCModHub 运行日志" message:logs preferredStyle:UIAlertControllerStyleAlert];
             [ac addAction:[UIAlertAction actionWithTitle:@"复制全部" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { UIPasteboard.generalPasteboard.string = logs; }]];
             [ac addAction:[UIAlertAction actionWithTitle:@"清空日志" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) { LCMHClearLogs(); }]];
             [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
             [self presentViewController:ac animated:YES completion:nil];
-        } else if (indexPath.row == 3) {
+        } else if (indexPath.row == 4) {
             [[LCMHNexusClient sharedClient] purgeThumbnailCache];
             [self.installedPreviewCache removeAllObjects];
             [LCMHHostBridge purgeIconCache];
@@ -1979,6 +2012,86 @@
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)presentHealthCheckAndRepair {
+    if (!self.selectedGame) return;
+    LCMHGameEntry *game = self.selectedGame;
+    [self showBusyAlertTitle:@"正在体检…" message:@"正在读取游戏本体 RomFS、env.txt、启动日志与贴图格式"];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        LCMHHealthReport *report = [[LCMHModManager sharedManager] runHealthCheckForGame:game];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf dismissBusyAlertWithCompletion:^{
+                NSString *title = (report.errorCount > 0)
+                    ? [NSString stringWithFormat:@"体检发现 %lu 项异常", (unsigned long)report.errorCount]
+                    : (report.warningCount > 0)
+                        ? [NSString stringWithFormat:@"体检发现 %lu 项提醒", (unsigned long)report.warningCount]
+                        : @"✅ Mod 体检全部正常";
+                UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+                                                                            message:report.formattedReportText
+                                                                     preferredStyle:UIAlertControllerStyleAlert];
+                if (report.canAutoRepair) {
+                    [ac addAction:[UIAlertAction actionWithTitle:@"🔧 一键自愈修复" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                        [weakSelf showBusyAlertTitle:@"正在自愈修复…" message:@"重新探测引擎、升级未转码 PC 贴图并重打包补丁"];
+                        [[LCMHModManager sharedManager] repairAndReprobeGame:game completion:^(BOOL ok, NSString *summary) {
+                            [weakSelf dismissBusyAlertWithCompletion:^{
+                                [weakSelf showAlertTitle:ok ? @"✅ 自愈修复完成" : @"修复失败" message:summary ?: @""];
+                            }];
+                        }];
+                    }]];
+                }
+                [ac addAction:[UIAlertAction actionWithTitle:@"复制诊断报告" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    UIPasteboard.generalPasteboard.string = report.formattedReportText ?: @"";
+                }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+                [weakSelf presentViewController:ac animated:YES completion:nil];
+            }];
+        });
+    });
+}
+
+- (void)pickKPKAVersionOverride {
+    if (!self.selectedGame) return;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"设置 KPKA 补丁版本"
+                                                                message:@"默认「自动探测」会直接读取游戏本体 re_chunk_000.pak 头决定 v4.0 或 v4.2，通常无需手动更改。"
+                                                         preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    void (^apply)(NSInteger) = ^(NSInteger kv) {
+        LCMHGameOverrideConfig *ov = [[LCMHModManager sharedManager] overrideConfigForGameKey:weakSelf.selectedGame.gameKey];
+        ov.kpkaVersionOverride = kv;
+        [[LCMHModManager sharedManager] setOverrideConfig:ov forGameKey:weakSelf.selectedGame.gameKey];
+        [weakSelf.settingsTable reloadData];
+    };
+    [ac addAction:[UIAlertAction actionWithTitle:@"自动探测（推荐）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(-1); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"强制 KPKA v4.2（Switch 2 / 识质存在）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(2); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"强制 KPKA v4.0（Switch 1 / 怪猎崛起）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(0); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.view;
+    ac.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)syncRemoteProfilesTapped {
+    [self showBusyAlertTitle:@"同步在线适配规则…" message:@"正在从 GitHub 拉取最新 profiles.json"];
+    __weak typeof(self) weakSelf = self;
+    LCMHSyncRemoteProfilesWithCompletion(^(BOOL success, NSUInteger profileCount, NSString *message) {
+        [weakSelf dismissBusyAlertWithCompletion:^{
+            if (success) {
+                NSString *curKey = weakSelf.selectedGame.gameKey;
+                weakSelf.games = [LCMHHostBridge scanInstalledGames];
+                LCMHGameEntry *matched = nil;
+                for (LCMHGameEntry *g in weakSelf.games) {
+                    if ([g.gameKey isEqualToString:curKey]) { matched = g; break; }
+                }
+                weakSelf.selectedGame = matched ?: weakSelf.games.firstObject;
+                [weakSelf rebuildGamePickerMenu];
+                [weakSelf refreshInstalledMods];
+                [weakSelf.settingsTable reloadData];
+            }
+            [weakSelf showAlertTitle:success ? @"规则同步成功" : @"规则同步失败" message:message ?: @""];
+        }];
+    });
 }
 
 #pragma mark - UICollectionView (Workshop Cards)

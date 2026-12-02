@@ -1,5 +1,6 @@
 #import "LCMHHostBridge.h"
 #import "LCMHCommon.h"
+#import "LCMHGameAutoProbe.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -308,6 +309,7 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
     };
 
     NSString *matchHaystack = tidUpper.length ? [NSString stringWithFormat:@"%@ %@", combined, tidUpper.lowercaseString] : combined;
+    BOOL matchedKnownRule = NO;
     BOOL matchedPrefersSubfolder = NO;
     for (size_t i = 0; i < sizeof(kRules) / sizeof(kRules[0]); i++) {
         NSString *needle = [NSString stringWithUTF8String:kRules[i].needle];
@@ -319,8 +321,44 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
             if (kRules[i].gbGameId > 0) entry.defaultGameBananaGameName = entry.defaultNexusGameName;
             entry.defaultModSubdir = [NSString stringWithUTF8String:kRules[i].subdir];
             matchedPrefersSubfolder = kRules[i].prefersSubfolder;
+            matchedKnownRule = YES;
             break;
         }
+    }
+
+    // 6. Hot-updatable remote game profiles (Documents/LCModHub/remote_profiles.json) override/supplement defaults!
+    NSArray<LCMHRemoteGameProfile *> *remoteProfiles = LCMHLoadCachedRemoteProfiles();
+    LCMHRemoteGameProfile *remoteHit = LCMHMatchRemoteProfile(matchHaystack, remoteProfiles);
+    if (remoteHit) {
+        if (remoteHit.nexusDomain.length > 0) entry.defaultNexusDomain = remoteHit.nexusDomain;
+        if (remoteHit.nexusGameName.length > 0) entry.defaultNexusGameName = remoteHit.nexusGameName;
+        if (remoteHit.nexusGameId > 0) entry.defaultNexusGameId = remoteHit.nexusGameId;
+        if (remoteHit.gameBananaGameId > 0) entry.defaultGameBananaGameId = remoteHit.gameBananaGameId;
+        if (remoteHit.gameBananaGameName.length > 0) entry.defaultGameBananaGameName = remoteHit.gameBananaGameName;
+        if (remoteHit.modSubdir.length > 0) entry.defaultModSubdir = remoteHit.modSubdir;
+        if (remoteHit.adapter >= 0 && remoteHit.adapter <= LCMHModAdapterModSubfolder) {
+            entry.defaultAdapter = (LCMHModAdapterType)remoteHit.adapter;
+            if (entry.defaultModSubdir.length == 0) {
+                entry.defaultModSubdir = (entry.defaultAdapter == LCMHModAdapterREEngineNSW2 || entry.defaultAdapter == LCMHModAdapterSwitchOverlay) ? @"mods/romfs" : @"mods";
+            }
+            entry.engineBadge = remoteHit.engineBadge.length ? remoteHit.engineBadge : @"在线规则 · 已自动适配";
+            return;
+        }
+    }
+
+    // 7. Zero-hardcode on-device RomFS / PAK / Documents directory auto-probe!
+    LCMHGameProbeResult *probe = LCMHProbeInstalledGame(entry);
+    if (probe.isREEngine) {
+        if (probe.isSwitch2) {
+            entry.defaultAdapter = LCMHModAdapterREEngineNSW2;
+            entry.defaultModSubdir = @"mods/romfs";
+            entry.engineBadge = @"RE Switch 2 · 本机RomFS自动探测";
+        } else {
+            entry.defaultAdapter = LCMHModAdapterMHRise;
+            entry.defaultModSubdir = @"mods";
+            entry.engineBadge = @"RE Switch 1 · 本机RomFS自动探测";
+        }
+        return;
     }
 
     if (isNxNative) {
@@ -329,8 +367,14 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.engineBadge = @"DmIOS Switch · 自动 RomFS 覆盖";
     } else if (isMadeira || matchedPrefersSubfolder) {
         entry.defaultAdapter = LCMHModAdapterModSubfolder;
-        if (entry.defaultModSubdir.length == 0) entry.defaultModSubdir = @"mods";
+        if (entry.defaultModSubdir.length == 0) {
+            entry.defaultModSubdir = probe.hasSniffedModDir ? probe.sniffedModSubdir : @"mods";
+        }
         entry.engineBadge = isMadeira ? @"Madeira PC 移植 · 独立子目录" : @"PC/原生移植 · 独立子目录";
+    } else if (!matchedKnownRule && probe.hasSniffedModDir && probe.sniffedModSubdir.length > 0) {
+        entry.defaultAdapter = probe.sniffedAdapter;
+        entry.defaultModSubdir = probe.sniffedModSubdir;
+        entry.engineBadge = [NSString stringWithFormat:@"自动嗅探 · Documents/%@", probe.sniffedModSubdir];
     } else {
         entry.defaultAdapter = LCMHModAdapterGenericFolder;
         if (entry.defaultModSubdir.length == 0) entry.defaultModSubdir = @"mods";
