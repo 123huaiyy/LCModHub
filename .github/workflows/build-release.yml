@@ -25,7 +25,13 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Build static libarchive/liblzma, run unit tests, compile LCModHub.dylib, verify Mach-O
+      - name: Cache static libarchive/liblzma/libzstd deps
+        uses: actions/cache@v4
+        with:
+          path: build/deps
+          key: deps-${{ runner.os }}-${{ hashFiles('scripts/build_deps.sh') }}
+
+      - name: Build static libarchive/liblzma/libzstd, run unit tests, compile LCModHub.dylib, verify Mach-O
         run: |
           chmod +x scripts/build_deps.sh scripts/build.sh scripts/run_host_tests.sh scripts/verify_macho.py
           bash scripts/build.sh

@@ -852,6 +852,21 @@ NSArray<LCMHNexusModItem *> *LCMHSteamParsePublishedFileDetailsJSON(NSData *json
 static NSString * const kLCMHSteamKCService = @"com.lcmodhub.steam.auth.v1";
 static NSString * const kLCMHSteamKCAccount = @"steam_session";
 
+@interface LCMHSteamCDNServer : NSObject
+@property (nonatomic, copy) NSString *type;
+@property (nonatomic, copy) NSString *host;
+@property (nonatomic, copy) NSString *vhost;
+@property (nonatomic, copy) NSString *httpsSupport;
+@property (nonatomic, copy) NSString *authToken;
+- (NSString *)scheme;
+@end
+
+@implementation LCMHSteamCDNServer
+- (NSString *)scheme {
+    return ([self.httpsSupport isEqualToString:@"optional"] || [self.httpsSupport isEqualToString:@"mandatory"]) ? @"https" : @"http";
+}
+@end
+
 @interface LCMHSteamWorkshopClient ()
 @property (nonatomic, strong) NSURLSession *httpSession;
 @property (nonatomic, strong) dispatch_queue_t authLockQueue;
@@ -1371,20 +1386,6 @@ static NSString * const kLCMHSteamKCAccount = @"steam_session";
 }
 
 #pragma mark - Steam3 CM WebSocket + SteamPipe Depot Downloader
-
-@interface LCMHSteamCDNServer : NSObject
-@property (nonatomic, copy) NSString *type;
-@property (nonatomic, copy) NSString *host;
-@property (nonatomic, copy) NSString *vhost;
-@property (nonatomic, copy) NSString *httpsSupport;
-@property (nonatomic, copy) NSString *authToken;
-@end
-
-@implementation LCMHSteamCDNServer
-- (NSString *)scheme {
-    return ([self.httpsSupport isEqualToString:@"optional"] || [self.httpsSupport isEqualToString:@"mandatory"]) ? @"https" : @"http";
-}
-@end
 
 /// Synchronously performs Steam3 WebSocket logon + fetches depot key (ownership verification), manifest request code, CDN list & auth token.
 - (BOOL)performSteam3HandshakesForAppId:(uint32_t)appId
