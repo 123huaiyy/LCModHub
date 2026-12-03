@@ -48,22 +48,16 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（零硬编码自探测引擎 + 机内 Mod 体检自愈 + 在线规则库热更新）
+          ## LCModHub __TAG__（关键修复：RE Engine `runtime.args` `PatchVersion` 自动提权，彻底解决识质存在 `patch_004` 被游戏忽略！）
 
           独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态）。
 
-          ### 本版新增 (__TAG__)
-          - **🔍 零硬编码 RomFS / `romfs.img` / PAK / 贴图头自探测引擎 (`LCMHGameAutoProbe`)**：
-            - 自动解析游戏已安装的 `Documents/romfs.img`（`DMROMFS1` 索引头，`pread` 毫秒级零内存拷贝）与解包 `romfs/` 目录及 `<App>/dm/*` 内置优化层。
-            - **未来任何 Capcom / RE Engine 新游戏与大版本更新免升级自适配**：自动识别 Switch 1 vs Switch 2、KPKA `v4.0` vs `v4.2 (0x20)`、自动读取官方最大 `patch_NNN` 并始终将 Mod 槽位顺延到 `officialMax + 1`（彻底杜绝撞槽失效），并抽样官方 `.tex` 贴图头校验格式。
-          - **📁 未知非 Switch 移植游戏目录自动嗅探**：
-            - 对规则库里从未登记过的 Unity (`BepInEx/plugins`)、Godot (`.pck`)、Monogame / 独立移植游戏 (`game/Mods`、`data/game/mods`、`<GameDir>/Mods`) 自动嗅探目录与子目录适配器，无需手动敲路径。
-          - **🩺 机内「Mod 体检与一键自愈」+ 单游戏 KPKA 版本覆盖**：
-            - 一键扫描游戏数据容器、本体 RomFS 自动探测结论、`Documents/env.txt` 挂载配置、最近启动日志 `Documents/log.txt`、补丁包 KPKA 版本与官方槽位冲突、以及暂存区里残留的旧版未转码 PC 贴图。
-            - 点击「一键自愈」自动修正错误适配器、升级旧版 PC 贴图为 Switch 2 原生 NVN2 格式、自动避让官方槽位重打包 KPKA v4.2 并同步 `env.txt`。
-          - **☁️ 免重新编译在线规则库热更新 (`profiles.json`)**：
-            - 仓库根目录托管轻量 `profiles.json`，App 内「设置与适配 -> 同步在线适配规则库」一键拉取并校验缓存至本地，后续新增游戏或修改 N 网/GameBanana 映射无需重装 `.dylib`。
-          - **完整保留 v1.3.1 / v1.3.0 全部能力**：识质存在（Switch 2）内置纯 C DirectStorage GDeflate 解压 + NVN2 贴图自动转码 + DmIOS 启动器 `DM_ROMFS_OVERLAY` 挂载保护、边缘世界/杀戮尖塔 2/暗黑地牢/星露谷等全平台适配器、封面预览与 6 线程分片下载引擎。
+          ### 本版关键修复 (__TAG__)
+          - **🔥 彻底解决 PRAGMATA（识质存在）及未来 RE Engine Switch 2 游戏 Mod `patch_004+` 不生效的根本原因**：
+            - 通过反汇编 PRAGMATA Switch 2 原生可执行文件（`0x0159004c..0x01590430`）确认：RE Engine 启动时会读取 `rom:/natives/NSW2/runtime.args` 中的 `/Environment/Package/PatchVersion:3`，并严格执行 `for (i = 1; i <= PatchVersion; i++)` 加载 `re_chunk_000.pak.patch_%03d.pak`——导致 `patch_004.pak` 根本不会被游戏尝试打开！
+            - **零硬编码自动探测与无损覆写**：部署 Mod 或执行「一键自愈」时，LCModHub 直接从游戏本体 `RomFS.img` / `romfs/` 读取原版 `natives/NSW2/runtime.args`（保留原 UTF-16LE BOM 与 CRLF），仅当部署的 Mod 补丁槽位高于本体 `PatchVersion` 时，自动在 `Documents/mods/romfs/natives/NSW2/runtime.args` 中将 `PatchVersion` 精准提升至当前最高槽位（如 `3 → 4`），同时与 IPA 自带的 `pragmata-textures`（`patch_003.pak`）完美共存、互不冲突；禁用或删除全部 Mod 时自动清理。
+            - **机内「🩺 Mod 体检与一键自愈」同步升级**：自动检测 `runtime.args` 补丁上限是否低于当前 Mod 补丁槽位，一键自愈即可立刻补齐。
+          - **完整保留 v1.4.0 / v1.3.1 全部能力**：零硬编码 RomFS/PAK/TEX 自探测引擎、未知游戏目录自动嗅探、`profiles.json` 在线热更新、Switch 2 GDeflate + NVN2 贴图自动转码与 DmIOS 启动器 `DM_ROMFS_OVERLAY` 挂载保护。
 
           ### 包含文件
           - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 16 组宿主端到端单元测试通过）

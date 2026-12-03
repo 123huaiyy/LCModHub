@@ -74,6 +74,91 @@ static NSInteger LCMHParsePatchIndexFromFilename(NSString *name) {
     return (val >= 1 && val < 900) ? val : 0;
 }
 
+#pragma mark - RE Engine runtime.args PatchVersion Parser & Lossless Patcher
+
+static NSString * _Nullable LCMHDecodeRuntimeArgs(NSData *rawData, NSStringEncoding *encOut, NSData * _Nullable *bomOut) {
+    if (!rawData || rawData.length < 4) return nil;
+    const uint8_t *b = (const uint8_t *)rawData.bytes;
+    NSStringEncoding enc = NSUTF8StringEncoding;
+    NSUInteger bomLen = 0;
+    if (rawData.length >= 2 && b[0] == 0xFF && b[1] == 0xFE) {
+        enc = NSUTF16LittleEndianStringEncoding;
+        bomLen = 2;
+    } else if (rawData.length >= 2 && b[0] == 0xFE && b[1] == 0xFF) {
+        enc = NSUTF16BigEndianStringEncoding;
+        bomLen = 2;
+    } else if (rawData.length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) {
+        enc = NSUTF8StringEncoding;
+        bomLen = 3;
+    } else if (rawData.length >= 4 && b[0] == '/' && b[1] == 0x00) {
+        enc = NSUTF16LittleEndianStringEncoding;
+        bomLen = 0;
+    }
+    if (encOut) *encOut = enc;
+    if (bomOut) *bomOut = bomLen > 0 ? [NSData dataWithBytes:b length:bomLen] : nil;
+    NSData *body = (bomLen > 0) ? [rawData subdataWithRange:NSMakeRange(bomLen, rawData.length - bomLen)] : rawData;
+    return [[NSString alloc] initWithData:body encoding:enc];
+}
+
+NSInteger LCMHParseRuntimeArgsPatchVersion(NSData * _Nullable rawData) {
+    NSString *text = LCMHDecodeRuntimeArgs(rawData, NULL, NULL);
+    if (text.length == 0) return 0;
+    NSString *key = @"/Environment/Package/PatchVersion:";
+    NSRange r = [text rangeOfString:key];
+    if (r.location == NSNotFound) return 0;
+    NSUInteger pos = NSMaxRange(r);
+    NSUInteger end = pos;
+    while (end < text.length) {
+        unichar ch = [text characterAtIndex:end];
+        if (ch >= '0' && ch <= '9') end++;
+        else break;
+    }
+    if (end == pos) return 0;
+    NSInteger val = [[text substringWithRange:NSMakeRange(pos, end - pos)] integerValue];
+    return (val >= 0 && val < 900) ? val : 0;
+}
+
+NSData * _Nullable LCMHPatchRuntimeArgsPatchVersionData(NSData *rawData,
+                                                        NSInteger targetPatchVersion,
+                                                        NSInteger * _Nullable oldVersionOut) {
+    if (oldVersionOut) *oldVersionOut = 0;
+    if (!rawData || rawData.length < 4 || targetPatchVersion <= 0) return nil;
+    NSStringEncoding enc = NSUTF8StringEncoding;
+    NSData *bom = nil;
+    NSString *text = LCMHDecodeRuntimeArgs(rawData, &enc, &bom);
+    if (text.length == 0) return nil;
+
+    NSString *key = @"/Environment/Package/PatchVersion:";
+    NSRange r = [text rangeOfString:key];
+    if (r.location == NSNotFound) return rawData;
+
+    NSUInteger pos = NSMaxRange(r);
+    NSUInteger end = pos;
+    while (end < text.length) {
+        unichar ch = [text characterAtIndex:end];
+        if (ch >= '0' && ch <= '9') end++;
+        else break;
+    }
+    if (end == pos) return rawData;
+
+    NSInteger oldVal = [[text substringWithRange:NSMakeRange(pos, end - pos)] integerValue];
+    if (oldVersionOut) *oldVersionOut = oldVal;
+    if (targetPatchVersion <= oldVal) return rawData;
+
+    NSMutableString *patched = [text mutableCopy];
+    [patched replaceCharactersInRange:NSMakeRange(pos, end - pos)
+                           withString:[NSString stringWithFormat:@"%ld", (long)targetPatchVersion]];
+    NSData *encoded = [patched dataUsingEncoding:enc];
+    if (!encoded) return nil;
+    if (bom.length > 0) {
+        NSMutableData *full = [NSMutableData dataWithCapacity:bom.length + encoded.length];
+        [full appendData:bom];
+        [full appendData:encoded];
+        return full;
+    }
+    return encoded;
+}
+
 /// Attempts to sample one official TEX\0 header from a KPKA stream (uncompressed or raw-deflate entries only;
 /// bounded to first 48 small entries so probing always completes in < 3 ms).
 static void LCMHSampleOfficialTexFromKPKAFd(int fd, uint64_t pakOffset, uint64_t pakSize, LCMHGameProbeResult *result) {
@@ -236,14 +321,31 @@ BOOL LCMHInspectDmRomFSImageAtURL(NSURL *imageURL, LCMHGameProbeResult *result) 
         NSString *low = name.lowercaseString;
 
         if (e->type == 0 && [low isEqualToString:@"natives"]) {
-            // Check children of natives/ for NSW2 vs NSW
+            // Check children of natives/ for NSW2 vs NSW and runtime.args (/Environment/Package/PatchVersion)
             if (e->a <= n && e->b <= n - e->a) {
                 for (uint64_t j = 0; j < e->b; j++) {
                     const LCMHDmImgEnt *sub = &ents[e->a + j];
                     if ((uint64_t)sub->name + sub->nlen > pool) continue;
                     NSString *subName = [[NSString alloc] initWithBytes:names + sub->name length:sub->nlen encoding:NSUTF8StringEncoding];
-                    if ([subName.lowercaseString isEqualToString:@"nsw2"]) {
+                    NSString *subLow = subName.lowercaseString;
+                    if ([subLow isEqualToString:@"nsw2"]) {
                         result.isSwitch2 = YES;
+                    }
+                    if (sub->type == 0 && ([subLow isEqualToString:@"nsw2"] || [subLow isEqualToString:@"nsw"]) &&
+                        sub->a <= n && sub->b <= n - sub->a) {
+                        for (uint64_t k = 0; k < sub->b; k++) {
+                            const LCMHDmImgEnt *leaf = &ents[sub->a + k];
+                            if (leaf->type != 1 || (uint64_t)leaf->name + leaf->nlen > pool) continue;
+                            NSString *leafName = [[NSString alloc] initWithBytes:names + leaf->name length:leaf->nlen encoding:NSUTF8StringEncoding];
+                            if ([leafName.lowercaseString isEqualToString:@"runtime.args"] &&
+                                leaf->b > 0 && leaf->b <= 2ULL * 1024ULL * 1024ULL && leaf->a + leaf->b <= ioff) {
+                                NSMutableData *raBuf = [NSMutableData dataWithLength:(NSUInteger)leaf->b];
+                                if (LCMHPreadAll(fd, raBuf.mutableBytes, (size_t)leaf->b, (off_t)leaf->a)) {
+                                    result.runtimeArgsRelPath = [NSString stringWithFormat:@"%@/%@/%@", name, subName, leafName];
+                                    result.runtimeArgsPatchVersion = LCMHParseRuntimeArgsPatchVersion(raBuf);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -307,6 +409,17 @@ static BOOL LCMHInspectUnpackedRomFSDir(NSURL *romDirURL, LCMHGameProbeResult *r
             if ([fm fileExistsAtPath:[u URLByAppendingPathComponent:@"NSW2"].path] ||
                 [fm fileExistsAtPath:[u URLByAppendingPathComponent:@"nsw2"].path]) {
                 result.isSwitch2 = YES;
+            }
+            for (NSString *plat in @[@"NSW2", @"nsw2", @"NSW", @"nsw"]) {
+                NSURL *raURL = [[u URLByAppendingPathComponent:plat isDirectory:YES] URLByAppendingPathComponent:@"runtime.args"];
+                if ([fm fileExistsAtPath:raURL.path]) {
+                    NSData *raData = [NSData dataWithContentsOfURL:raURL];
+                    if (raData.length > 0 && raData.length <= 2 * 1024 * 1024) {
+                        result.runtimeArgsRelPath = [NSString stringWithFormat:@"%@/%@/runtime.args", name, plat];
+                        result.runtimeArgsPatchVersion = LCMHParseRuntimeArgsPatchVersion(raData);
+                        break;
+                    }
+                }
             }
         } else if ([low isEqualToString:@"re_chunk_000.pak"]) {
             result.isREEngine = YES;
@@ -493,6 +606,9 @@ LCMHGameProbeResult *LCMHProbeInstalledGame(LCMHGameEntry *game) {
         } else {
             [parts addObject:[NSString stringWithFormat:@"自动槽位 %03ld", (long)res.suggestedPatchIndex]];
         }
+        if (res.runtimeArgsPatchVersion > 0) {
+            [parts addObject:[NSString stringWithFormat:@"runtime.args PatchVersion=%ld", (long)res.runtimeArgsPatchVersion]];
+        }
         if (res.probedTexVersion > 0) {
             [parts addObject:[NSString stringWithFormat:@".tex.%u (swiz=%d)", res.probedTexVersion, res.probedTexSwizzle]];
         }
@@ -509,6 +625,163 @@ LCMHGameProbeResult *LCMHProbeInstalledGame(LCMHGameEntry *game) {
     }
 
     return res;
+}
+
+static NSData * _Nullable LCMHReadFileFromDmRomFSImageURL(NSURL *imageURL, NSString *relativePath) {
+    if (!imageURL || relativePath.length == 0) return nil;
+    int fd = open(imageURL.path.fileSystemRepresentation, O_RDONLY);
+    if (fd < 0) return nil;
+
+    struct stat st;
+    uint8_t hdr[32];
+    if (fstat(fd, &st) != 0 || st.st_size < 32 || !LCMHPreadAll(fd, hdr, 32, 0) || memcmp(hdr, "DMROMFS1", 8) != 0) {
+        close(fd);
+        return nil;
+    }
+    uint64_t ioff = pr_rd64(hdr + 8);
+    uint64_t isz = pr_rd64(hdr + 16);
+    uint64_t n = pr_rd64(hdr + 24);
+    if (n == 0 || ioff < 32 || ioff > (uint64_t)st.st_size || isz != (uint64_t)st.st_size - ioff ||
+        isz > 64ULL * 1024ULL * 1024ULL || n > isz / sizeof(LCMHDmImgEnt)) {
+        close(fd);
+        return nil;
+    }
+    uint8_t *idxBuf = (uint8_t *)malloc((size_t)isz);
+    if (!idxBuf || !LCMHPreadAll(fd, idxBuf, (size_t)isz, (off_t)ioff)) {
+        free(idxBuf);
+        close(fd);
+        return nil;
+    }
+    const LCMHDmImgEnt *ents = (const LCMHDmImgEnt *)idxBuf;
+    const char *names = (const char *)(idxBuf + n * sizeof(LCMHDmImgEnt));
+    uint64_t pool = isz - n * sizeof(LCMHDmImgEnt);
+
+    NSArray<NSString *> *parts = [[relativePath stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]] componentsSeparatedByString:@"/"];
+    uint64_t curIdx = 0;
+    BOOL found = (ents[0].type == 0);
+    for (NSString *part in parts) {
+        if (part.length == 0) continue;
+        if (!found || curIdx >= n || ents[curIdx].type != 0) { found = NO; break; }
+        uint64_t first = ents[curIdx].a, count = ents[curIdx].b;
+        if (first > n || count > n - first) { found = NO; break; }
+        BOOL stepHit = NO;
+        for (uint64_t i = 0; i < count; i++) {
+            const LCMHDmImgEnt *c = &ents[first + i];
+            if ((uint64_t)c->name + c->nlen > pool) continue;
+            NSString *cname = [[NSString alloc] initWithBytes:names + c->name length:c->nlen encoding:NSUTF8StringEncoding];
+            if (cname && [cname caseInsensitiveCompare:part] == NSOrderedSame) {
+                curIdx = first + i;
+                stepHit = YES;
+                break;
+            }
+        }
+        if (!stepHit) { found = NO; break; }
+    }
+
+    NSData *out = nil;
+    if (found && curIdx < n && ents[curIdx].type == 1) {
+        uint64_t fOff = ents[curIdx].a;
+        uint64_t fSz = ents[curIdx].b;
+        if (fSz > 0 && fSz <= 8ULL * 1024ULL * 1024ULL && fOff + fSz <= ioff) {
+            NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)fSz];
+            if (LCMHPreadAll(fd, buf.mutableBytes, (size_t)fSz, (off_t)fOff)) {
+                out = buf;
+            }
+        }
+    }
+    free(idxBuf);
+    close(fd);
+    return out;
+}
+
+NSData * _Nullable LCMHReadFileFromGameRomFS(LCMHGameEntry *game, NSString *relativePath) {
+    if (!game || relativePath.length == 0) return nil;
+    NSString *norm = LCMHNormalizeSafeRelativePath(relativePath);
+    if (!norm) return nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+
+    if (game.documentsURL) {
+        NSArray<NSURL *> *docItems = [fm contentsOfDirectoryAtURL:game.documentsURL includingPropertiesForKeys:nil options:0 error:nil];
+        for (NSURL *u in docItems) {
+            if ([u.lastPathComponent caseInsensitiveCompare:@"romfs.img"] == NSOrderedSame) {
+                NSData *d = LCMHReadFileFromDmRomFSImageURL(u, norm);
+                if (d) return d;
+            }
+        }
+        NSURL *docFile = [[game.documentsURL URLByAppendingPathComponent:@"romfs" isDirectory:YES] URLByAppendingPathComponent:norm];
+        if ([fm fileExistsAtPath:docFile.path]) {
+            return [NSData dataWithContentsOfURL:docFile];
+        }
+    }
+    if (game.bundleURL) {
+        NSData *d = LCMHReadFileFromDmRomFSImageURL([game.bundleURL URLByAppendingPathComponent:@"romfs.img"], norm);
+        if (d) return d;
+        NSURL *bFile = [[game.bundleURL URLByAppendingPathComponent:@"romfs" isDirectory:YES] URLByAppendingPathComponent:norm];
+        if ([fm fileExistsAtPath:bFile.path]) {
+            return [NSData dataWithContentsOfURL:bFile];
+        }
+    }
+    return nil;
+}
+
+BOOL LCMHSyncREEngineRuntimeArgsPatchVersion(LCMHGameEntry *game,
+                                             NSString *targetModSubdir,
+                                             NSInteger maxDeployedPatchIndex,
+                                             BOOL hasActiveModPaks,
+                                             NSString * _Nullable * _Nullable noteOut) {
+    if (!game || !game.documentsURL) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *subdir = (targetModSubdir.length > 0 && ![targetModSubdir isEqualToString:@"."]) ? targetModSubdir : @"mods/romfs";
+    NSURL *modsDir = [game.documentsURL URLByAppendingPathComponent:subdir isDirectory:YES];
+
+    void (^removeOverlayRuntimeArgs)(void) = ^{
+        for (NSString *rel in @[@"natives/NSW2/runtime.args", @"natives/NSW/runtime.args"]) {
+            NSURL *f = [modsDir URLByAppendingPathComponent:rel];
+            if ([fm fileExistsAtPath:f.path]) {
+                [fm removeItemAtURL:f error:nil];
+                NSURL *platDir = f.URLByDeletingLastPathComponent;
+                if ([fm contentsOfDirectoryAtPath:platDir.path error:nil].count == 0) {
+                    [fm removeItemAtURL:platDir error:nil];
+                }
+                NSURL *natDir = platDir.URLByDeletingLastPathComponent;
+                if ([fm contentsOfDirectoryAtPath:natDir.path error:nil].count == 0) {
+                    [fm removeItemAtURL:natDir error:nil];
+                }
+            }
+        }
+    };
+
+    if (!hasActiveModPaks || maxDeployedPatchIndex <= 0) {
+        removeOverlayRuntimeArgs();
+        return YES;
+    }
+
+    LCMHGameProbeResult *probe = LCMHProbeInstalledGame(game);
+    if (probe.runtimeArgsRelPath.length == 0 || probe.runtimeArgsPatchVersion <= 0) {
+        return YES;
+    }
+    if (maxDeployedPatchIndex <= probe.runtimeArgsPatchVersion) {
+        removeOverlayRuntimeArgs();
+        return YES;
+    }
+
+    NSData *stock = LCMHReadFileFromGameRomFS(game, probe.runtimeArgsRelPath);
+    if (!stock) return NO;
+    NSInteger oldVer = 0;
+    NSData *patched = LCMHPatchRuntimeArgsPatchVersionData(stock, maxDeployedPatchIndex, &oldVer);
+    if (!patched) return NO;
+
+    NSURL *destURL = [modsDir URLByAppendingPathComponent:probe.runtimeArgsRelPath];
+    [fm createDirectoryAtURL:destURL.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    if (![patched writeToURL:destURL options:NSDataWritingAtomic error:nil]) {
+        return NO;
+    }
+    if (noteOut) {
+        *noteOut = [NSString stringWithFormat:@"已同步 %@ (PatchVersion %ld→%ld)",
+                    probe.runtimeArgsRelPath, (long)oldVer, (long)maxDeployedPatchIndex];
+    }
+    LCMHLog(@"Patched overlay %@ PatchVersion: %ld -> %ld", probe.runtimeArgsRelPath, (long)oldVer, (long)maxDeployedPatchIndex);
+    return YES;
 }
 
 #pragma mark - Hot-Updatable Remote Game Profiles (profiles.json)
@@ -743,6 +1016,7 @@ LCMHHealthReport *LCMHRunGameHealthCheck(LCMHGameEntry *game,
         BOOL wantV42 = (kpkaVersionOverride == 2) ? YES : (kpkaVersionOverride == 0) ? NO : (probe.isREEngine ? probe.usesKPKAv42 : isSwitch2);
         NSURL *modsDir = [game.documentsURL URLByAppendingPathComponent:effectiveModSubdir isDirectory:YES];
 
+        NSInteger highestManagedSlot = 0;
         if (managedPakNames.count > 0) {
             for (NSString *pakName in managedPakNames) {
                 NSURL *pakURL = [modsDir URLByAppendingPathComponent:pakName];
@@ -753,6 +1027,7 @@ LCMHHealthReport *LCMHRunGameHealthCheck(LCMHGameEntry *game,
                     continue;
                 }
                 NSInteger slot = LCMHParsePatchIndexFromFilename(pakName);
+                if (slot > highestManagedSlot) highestManagedSlot = slot;
                 if (probe.officialMaxPatchIndex > 0 && slot > 0 && slot <= probe.officialMaxPatchIndex) {
                     needsRepair = YES;
                     [items addObject:LCMHMakeHealthItem(LCMHHealthStatusError, @"补丁槽位与官方冲突",
@@ -775,6 +1050,22 @@ LCMHHealthReport *LCMHRunGameHealthCheck(LCMHGameEntry *game,
         } else if (enabledStagedDirectories.count > 0) {
             needsRepair = YES;
             [items addObject:LCMHMakeHealthItem(LCMHHealthStatusError, @"尚未生成补丁 PAK", @"存在已启用的 Mod 但未生成补丁包，点击「一键自愈」重新打包。")] ;
+        }
+
+        // CRITICAL CHECK: RE Engine games like PRAGMATA cap patch loading at /Environment/Package/PatchVersion:<N> in runtime.args!
+        if (probe.runtimeArgsRelPath.length > 0 && probe.runtimeArgsPatchVersion > 0 && highestManagedSlot > probe.runtimeArgsPatchVersion) {
+            NSURL *ovRA = [modsDir URLByAppendingPathComponent:probe.runtimeArgsRelPath];
+            NSInteger ovPatchVer = LCMHParseRuntimeArgsPatchVersion([NSData dataWithContentsOfURL:ovRA]);
+            if (ovPatchVer < highestManagedSlot) {
+                needsRepair = YES;
+                [items addObject:LCMHMakeHealthItem(LCMHHealthStatusError, @"runtime.args 补丁上限不足（Mod 被游戏忽略！）",
+                    [NSString stringWithFormat:@"本体 %@ 仅允许加载至 patch_%03ld，导致 patch_%03ld 根本不会被游戏读取！点击「一键自愈」自动覆写 PatchVersion=%ld。",
+                     probe.runtimeArgsRelPath, (long)probe.runtimeArgsPatchVersion, (long)highestManagedSlot, (long)highestManagedSlot])];
+            } else {
+                [items addObject:LCMHMakeHealthItem(LCMHHealthStatusOK, @"runtime.args 补丁上限",
+                    [NSString stringWithFormat:@"已覆写 %@（PatchVersion=%ld，允许加载至 patch_%03ld）",
+                     probe.runtimeArgsRelPath, (long)ovPatchVer, (long)highestManagedSlot])];
+            }
         }
 
         // Scan enabled staged pak_root/ for any unconverted PC .tex files (e.g. imported under v1.3.0!)

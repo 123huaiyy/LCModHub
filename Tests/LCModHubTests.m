@@ -1331,18 +1331,21 @@ static void TestPRAGMATAAndNonSwitchPipelines(NSURL *tmpDir) {
     printf("  [PASS] PRAGMATA NSW2 PAK+env.txt, RimWorld Port17, StS2 .pck, DarkestDungeon, & DmIOS Switch Overlay End-to-End\n");
 }
 
-static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSString *patchFileName) {
-    // DMROMFS1 layout: 32B header + payload blobs + 5 * 24B entries + UTF-8 string pool
+static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSString *patchFileName, NSData *runtimeArgsData) {
+    // DMROMFS1 layout: 32B header + payload blobs + 6 * 24B entries + UTF-8 string pool
     // Entry 0: root dir (children 1..3)
     // Entry 1: dir "natives" (child 4)
     // Entry 2: file "re_chunk_000.pak"
     // Entry 3: file patchFileName
-    // Entry 4: dir "NSW2"
+    // Entry 4: dir "NSW2" (child 5)
+    // Entry 5: file "runtime.args"
     NSMutableData *img = [NSMutableData dataWithLength:32];
     uint64_t off0 = img.length;
     [img appendData:basePak];
     uint64_t off1 = img.length;
     [img appendData:patchPak];
+    uint64_t off2 = img.length;
+    [img appendData:runtimeArgsData];
     uint64_t ioff = img.length;
 
     NSMutableData *pool = [NSMutableData data];
@@ -1358,8 +1361,9 @@ static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSS
     uint32_t nBase = addStr(@"re_chunk_000.pak");
     uint32_t nPatch = addStr(patchFileName);
     uint32_t nNsw2 = addStr(@"NSW2");
+    uint32_t nRA = addStr(@"runtime.args");
 
-    uint8_t ents[5 * 24];
+    uint8_t ents[6 * 24];
     memset(ents, 0, sizeof(ents));
     uint8_t *entsPtr = ents;
     void (^setEnt)(int, uint64_t, uint64_t, uint32_t, uint16_t, uint8_t) =
@@ -1377,7 +1381,8 @@ static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSS
     setEnt(1, 4, 1, nNat, 7, 0);
     setEnt(2, off0, (uint64_t)basePak.length, nBase, 16, 1);
     setEnt(3, off1, (uint64_t)patchPak.length, nPatch, (uint16_t)patchFileName.length, 1);
-    setEnt(4, 5, 0, nNsw2, 4, 0);
+    setEnt(4, 5, 1, nNsw2, 4, 0);
+    setEnt(5, off2, (uint64_t)runtimeArgsData.length, nRA, 12, 1);
 
     [img appendBytes:ents length:sizeof(ents)];
     [img appendData:pool];
@@ -1387,7 +1392,7 @@ static NSData *BuildSyntheticDmRomFSImage(NSData *basePak, NSData *patchPak, NSS
     memcpy(hdr, "DMROMFS1", 8);
     t_wr64(hdr + 8, ioff);
     t_wr64(hdr + 16, isz);
-    t_wr64(hdr + 24, 5ULL);
+    t_wr64(hdr + 24, 6ULL);
     return img;
 }
 
@@ -1425,7 +1430,13 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     [fm createDirectoryAtURL:unknownRE.bundleURL withIntermediateDirectories:YES attributes:nil error:nil];
     [fm createDirectoryAtURL:unknownRE.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
 
-    NSData *romfsImg = BuildSyntheticDmRomFSImage(basePakData, basePakData, @"re_chunk_000.pak.patch_004.pak");
+    // Build genuine UTF-16LE BOM runtime.args with /Environment/Package/PatchVersion:4
+    NSMutableData *stockRA = [NSMutableData dataWithBytes:"\xFF\xFE" length:2];
+    NSString *raStr = @"/App/Region/Value:WW\r\n/Environment/Package/PatchVersion:4\r\n/BuildFarm/Platform:NSW2\r\n";
+    [stockRA appendData:[raStr dataUsingEncoding:NSUTF16LittleEndianStringEncoding]];
+    assert(LCMHParseRuntimeArgsPatchVersion(stockRA) == 4);
+
+    NSData *romfsImg = BuildSyntheticDmRomFSImage(basePakData, basePakData, @"re_chunk_000.pak.patch_004.pak", stockRA);
     NSURL *romfsURL = [unknownRE.documentsURL URLByAppendingPathComponent:@"romfs.img"];
     assert([romfsImg writeToURL:romfsURL atomically:YES]);
 
@@ -1434,6 +1445,7 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     assert(probe.isREEngine && probe.isSwitch2);
     assert(probe.kpkaMajor == 4 && probe.kpkaMinor == 2 && probe.kpkaFeature == 0x20 && probe.usesKPKAv42);
     assert(probe.officialMaxPatchIndex == 4 && probe.suggestedPatchIndex == 5);
+    assert([probe.runtimeArgsRelPath isEqualToString:@"natives/NSW2/runtime.args"] && probe.runtimeArgsPatchVersion == 4);
     assert(probe.probedTexVersion == 251111100U && probe.probedTexSwizzle == 3 && probe.probedTexMarker == 0x000100C9U);
 
     // Verify classifyGameEntry auto-detects unknown Switch 2 RE Engine purely via RomFS probe!
@@ -1509,9 +1521,19 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     SpinUntilDone(&done, 15.0);
     assert(rec != nil && impErr == nil && rec.enabled);
 
-    // Initially auto-probed official patch_004 -> deployed to collision-free patch_005.pak (KPKA v4.2)!
+    // Initially auto-probed official patch_004 -> deployed to collision-free patch_005.pak (KPKA v4.2) AND patched runtime.args PatchVersion 4->5!
     NSURL *patch5URL = [unknownRE.documentsURL URLByAppendingPathComponent:@"mods/romfs/re_chunk_000.pak.patch_005.pak"];
+    NSURL *overlayRA = [unknownRE.documentsURL URLByAppendingPathComponent:@"mods/romfs/natives/NSW2/runtime.args"];
     assert([fm fileExistsAtPath:patch5URL.path]);
+    assert([fm fileExistsAtPath:overlayRA.path]);
+    NSData *ovRAData = [NSData dataWithContentsOfURL:overlayRA];
+    assert(ovRAData.length >= 2 && ((const uint8_t *)ovRAData.bytes)[0] == 0xFF && ((const uint8_t *)ovRAData.bytes)[1] == 0xFE);
+    assert(LCMHParseRuntimeArgsPatchVersion(ovRAData) == 5);
+
+    // Deleting overlay runtime.args while patch_005 is active must be caught by Health Check!
+    [fm removeItemAtURL:overlayRA error:nil];
+    LCMHHealthReport *raMissReport = [mgr runHealthCheckForGame:unknownRE];
+    assert(raMissReport.errorCount >= 1 && raMissReport.canAutoRepair);
 
     // Now intentionally break 4 things to simulate legacy v1.3.0 upgrade + game update collision:
     // (a) Overwrite staged tex with unconverted PC GDeflate tex
@@ -1572,6 +1594,9 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     NSString *healedEnv = [NSString stringWithContentsOfURL:[unknownRE.documentsURL URLByAppendingPathComponent:@"env.txt"]
                                                    encoding:NSUTF8StringEncoding error:nil];
     assert([healedEnv containsString:@"DM_ROMFS_OVERLAY=mods/romfs"]);
+    // Verify self-heal restored overlay runtime.args with PatchVersion=5 (preserving UTF-16LE BOM)!
+    assert([fm fileExistsAtPath:overlayRA.path]);
+    assert(LCMHParseRuntimeArgsPatchVersion([NSData dataWithContentsOfURL:overlayRA]) == 5);
 
     // Simulate clean relaunch log and re-run health check -> 0 errors, 0 warnings!
     [@"[LCModHub] Restored DM_ROMFS_OVERLAY=/var/docs/mods/romfs\n"
@@ -1580,19 +1605,20 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     LCMHHealthReport *cleanReport = [mgr runHealthCheckForGame:unknownRE];
     assert(cleanReport.errorCount == 0 && cleanReport.warningCount == 0);
 
-    // Clean up test mod & restore auto patch index
+    // Clean up test mod & verify overlay runtime.args is automatically removed when no Mod PAKs remain!
     mgr.mhrisePatchIndex = 0;
     [mgr saveSettings];
     done = NO;
     [mgr deleteMod:rec forGame:unknownRE completion:^(BOOL ok, NSString *m) { done = YES; }];
     SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:overlayRA.path]);
 
-    printf("  [PASS] Zero-Hardcode DMROMFS1/KPKA Auto-Probe, Folder Sniffer, Remote profiles.json & One-Tap Self-Heal\n");
+    printf("  [PASS] Zero-Hardcode DMROMFS1/KPKA/runtime.args Auto-Probe, Folder Sniffer, Remote profiles.json & One-Tap Self-Heal\n");
 }
 
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.4.0 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.4.1 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -1616,7 +1642,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.4.0 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.4.1 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

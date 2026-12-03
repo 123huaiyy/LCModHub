@@ -929,6 +929,13 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         wroteEnvOverlay = LCMHEnsureDmIOSEnvOverlay(game.documentsURL, targetSubdir, nil);
     }
 
+    // CRITICAL (verified from PRAGMATA main binary 0x159004c..0x1590430):
+    // RE Engine games cap patch_NNN.pak loading at /Environment/Package/PatchVersion:<N> in natives/<plat>/runtime.args!
+    // Automatically overlay runtime.args with PatchVersion=<highestDeployedPatch> whenever our Mod patch exceeds stock PatchVersion!
+    NSInteger highestDeployedPatch = (newManaged.count > 0) ? (nextPatch - 1) : 0;
+    NSString *runtimeArgsNote = nil;
+    LCMHSyncREEngineRuntimeArgsPatchVersion(game, targetSubdir, highestDeployedPatch, newManaged.count > 0, &runtimeArgsNote);
+
     // Merge Switch Atmosphere cheats for MHRise 16.0.2 (Build ID D2FD97779381FB9A)
     if (!isSwitch2) {
         NSURL *cheatURL = [game.documentsURL URLByAppendingPathComponent:@"cheats/D2FD97779381FB9A.txt"];
@@ -945,12 +952,14 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     if (msgOut) {
         if (newManaged.count > 0) {
             if (isSwitch2) {
-                *msgOut = [NSString stringWithFormat:@"已生成 %@/%@（%lu 个资产%@）",
+                *msgOut = [NSString stringWithFormat:@"已生成 %@/%@（%lu 个资产%@%@）",
                            targetSubdir, newManaged.firstObject, (unsigned long)mergedFileCount,
-                           wroteEnvOverlay ? @" · 已配置 env.txt 挂载" : @""];
+                           wroteEnvOverlay ? @" · 已配置 env.txt 挂载" : @"",
+                           runtimeArgsNote.length ? [NSString stringWithFormat:@" · %@", runtimeArgsNote] : @""];
             } else {
-                *msgOut = [NSString stringWithFormat:@"已生成 %@（含 %lu 个资产文件，共 %lu 个补丁包）",
-                           newManaged.firstObject, (unsigned long)mergedFileCount, (unsigned long)newManaged.count];
+                *msgOut = [NSString stringWithFormat:@"已生成 %@（含 %lu 个资产文件，共 %lu 个补丁包%@）",
+                           newManaged.firstObject, (unsigned long)mergedFileCount, (unsigned long)newManaged.count,
+                           runtimeArgsNote.length ? [NSString stringWithFormat:@" · %@", runtimeArgsNote] : @""];
             }
         } else if (cheatContents.count > 0) {
             *msgOut = [NSString stringWithFormat:@"已更新 %lu 组金手指到 Documents/cheats/", (unsigned long)cheatContents.count];

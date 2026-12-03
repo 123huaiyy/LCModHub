@@ -16,6 +16,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL usesKPKAv42;           // YES if minor >= 2 or (feature & 0x20)
 @property (nonatomic, assign) NSInteger officialMaxPatchIndex; // Highest official patch_NNN in RomFS/bundle (0 if none)
 @property (nonatomic, assign) NSInteger suggestedPatchIndex;   // Always officialMaxPatchIndex + 1 (collision-free!)
+@property (nonatomic, copy, nullable) NSString *runtimeArgsRelPath; // e.g. "natives/NSW2/runtime.args" if present in RomFS
+@property (nonatomic, assign) NSInteger runtimeArgsPatchVersion;    // /Environment/Package/PatchVersion:<N> from runtime.args (0 if absent)
 @property (nonatomic, assign) uint32_t probedTexVersion;  // Non-zero if an official TEX header was sampled
 @property (nonatomic, assign) int32_t probedTexSwizzle;   // e.g. 1 (Switch 1) or 3 (Switch 2), 0 if unknown
 @property (nonatomic, assign) uint32_t probedTexMarker;   // e.g. 0x10007 or 0x100C9, 0 if unknown
@@ -69,6 +71,25 @@ FOUNDATION_EXPORT LCMHGameProbeResult *LCMHProbeInstalledGame(LCMHGameEntry *gam
 
 /// Low-level helper to inspect a DMROMFS1 romfs.img file directly (used by LCMHProbeInstalledGame and unit tests).
 FOUNDATION_EXPORT BOOL LCMHInspectDmRomFSImageAtURL(NSURL *imageURL, LCMHGameProbeResult *result);
+
+/// Reads a small file (up to 8 MB) directly from the game's installed RomFS (romfs.img or unpacked romfs/).
+FOUNDATION_EXPORT NSData * _Nullable LCMHReadFileFromGameRomFS(LCMHGameEntry *game, NSString *relativePath);
+
+/// Parses /Environment/Package/PatchVersion:<N> from a UTF-16LE/BE or UTF-8 RE Engine runtime.args payload (0 if absent).
+FOUNDATION_EXPORT NSInteger LCMHParseRuntimeArgsPatchVersion(NSData * _Nullable rawData);
+
+/// Losslessly bumps /Environment/Package/PatchVersion:<old> to targetPatchVersion while preserving BOM, encoding & CRLF.
+FOUNDATION_EXPORT NSData * _Nullable LCMHPatchRuntimeArgsPatchVersionData(NSData *rawData,
+                                                                          NSInteger targetPatchVersion,
+                                                                          NSInteger * _Nullable oldVersionOut);
+
+/// Ensures Documents/<targetModSubdir>/natives/<NSW2|NSW>/runtime.args raises PatchVersion >= maxDeployedPatchIndex
+/// whenever the stock game's runtime.args caps PatchVersion below the deployed Mod patch slot (e.g. PRAGMATA PatchVersion:3 -> 4).
+FOUNDATION_EXPORT BOOL LCMHSyncREEngineRuntimeArgsPatchVersion(LCMHGameEntry *game,
+                                                               NSString *targetModSubdir,
+                                                               NSInteger maxDeployedPatchIndex,
+                                                               BOOL hasActiveModPaks,
+                                                               NSString * _Nullable * _Nullable noteOut);
 
 /// Parses a profiles.json payload into validated LCMHRemoteGameProfile entries.
 FOUNDATION_EXPORT NSArray<LCMHRemoteGameProfile *> *LCMHParseRemoteProfilesJSONData(NSData *jsonData, NSError **error);
