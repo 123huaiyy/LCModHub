@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *gameBananaGameName;
 @property (nonatomic, copy, nullable) NSString *thunderstoreSlug;
 @property (nonatomic, copy, nullable) NSString *thunderstoreName;
+@property (nonatomic, assign) NSInteger steamAppId;
+@property (nonatomic, copy, nullable) NSString *steamGameName;
 @property (nonatomic, copy, nullable) NSString *customModSubdir;
 @property (nonatomic, assign) NSInteger adapterOverride;     // -1 = auto, else LCMHModAdapterType
 @property (nonatomic, assign) NSInteger kpkaVersionOverride; // -1 = auto-probe, 0 = v4.0, 2 = v4.2
@@ -68,6 +70,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSString *)effectiveGameBananaNameForGame:(LCMHGameEntry *)game;
 - (nullable NSString *)effectiveThunderstoreSlugForGame:(LCMHGameEntry *)game;
 - (nullable NSString *)effectiveThunderstoreNameForGame:(LCMHGameEntry *)game;
+- (NSInteger)effectiveSteamAppIdForGame:(LCMHGameEntry *)game;
+- (nullable NSString *)effectiveSteamGameNameForGame:(LCMHGameEntry *)game;
+- (BOOL)effectiveHasSteamWorkshopForGame:(LCMHGameEntry *)game;
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game;
 - (nullable NSURL *)effectiveModTargetURLForGame:(LCMHGameEntry *)game;
 

@@ -8,6 +8,9 @@
       "modSubdir": "mods/romfs",
       "nexusDomain": "pragmata",
       "nexusGameName": "PRAGMATA",
+      "steamAppId": 3357650,
+      "steamGameName": "PRAGMATA",
+      "hasSteamWorkshop": false,
       "kpkaVersion": 2,
       "minBasePatch": 3,
       "engineBadge": "PRAGMATA · Switch 2 RE (自动探测)"
@@ -21,6 +24,9 @@
       "nexusGameId": 4095,
       "gameBananaGameId": 8898,
       "gameBananaGameName": "Monster Hunter Rise",
+      "steamAppId": 1446780,
+      "steamGameName": "Monster Hunter Rise",
+      "hasSteamWorkshop": false,
       "kpkaVersion": 0,
       "minBasePatch": 1,
       "engineBadge": "MHRise · PC自动转Switch"

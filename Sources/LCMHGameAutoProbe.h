@@ -60,6 +60,9 @@ typedef NS_ENUM(NSInteger, LCMHHealthStatus) {
 @property (nonatomic, assign) NSInteger nexusGameId;
 @property (nonatomic, assign) NSInteger gameBananaGameId;
 @property (nonatomic, copy, nullable) NSString *gameBananaGameName;
+@property (nonatomic, assign) NSInteger steamAppId;
+@property (nonatomic, copy, nullable) NSString *steamGameName;
+@property (nonatomic, assign) NSInteger hasSteamWorkshop; // -1 = unspecified, 0 = no, 1 = yes
 @property (nonatomic, copy, nullable) NSString *engineBadge;
 @property (nonatomic, assign) NSInteger kpkaVersion;      // -1 = auto, 0 = v4.0, 2 = v4.2
 @property (nonatomic, assign) NSInteger minBasePatch;     // 0 = auto

@@ -160,6 +160,9 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusGameId = 4095;
         entry.defaultGameBananaGameId = 8898;
         entry.defaultGameBananaGameName = @"Monster Hunter Rise";
+        entry.defaultSteamAppId = 1446780;
+        entry.defaultSteamGameName = @"Monster Hunter Rise";
+        entry.defaultHasSteamWorkshop = NO;
         entry.defaultModSubdir = @"mods";
         entry.engineBadge = @"MHRise · PC自动转Switch";
         return;
@@ -173,6 +176,9 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusGameName = @"PRAGMATA";
         entry.defaultNexusGameId = 0;
         entry.defaultGameBananaGameId = 0;
+        entry.defaultSteamAppId = 3357650;
+        entry.defaultSteamGameName = @"PRAGMATA";
+        entry.defaultHasSteamWorkshop = NO;
         entry.defaultModSubdir = @"mods/romfs";
         entry.engineBadge = @"PRAGMATA · PC转NSW2 + 自动挂载";
         return;
@@ -191,6 +197,8 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusGameId = 0;
         entry.defaultGameBananaGameId = 17088;
         entry.defaultGameBananaGameName = @"Monster Hunter Generations Ultimate";
+        entry.defaultSteamAppId = 0;
+        entry.defaultHasSteamWorkshop = NO;
         entry.defaultModSubdir = @"data/mods";
         entry.engineBadge = @"MHGU · 香蕉网/RomFS/活动任务";
         return;
@@ -204,15 +212,18 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusDomain = @"rimworld";
         entry.defaultNexusGameName = @"Rimworld";
         entry.defaultNexusGameId = 424;
+        entry.defaultSteamAppId = 294100;
+        entry.defaultSteamGameName = @"边缘世界 RimWorld";
+        entry.defaultHasSteamWorkshop = YES;
         if (isPort17) {
             entry.defaultModSubdir = @"game/Mods";
-            entry.engineBadge = @"边缘世界 (Port17) · 独立子目录";
+            entry.engineBadge = @"边缘世界 (Port17) · Steam工坊/独立子目录";
         } else if (isMadeira) {
             entry.defaultModSubdir = @"RimWorld/mods";
-            entry.engineBadge = @"边缘世界 (Madeira) · 独立子目录";
+            entry.engineBadge = @"边缘世界 (Madeira) · Steam工坊/独立子目录";
         } else {
             entry.defaultModSubdir = @"Mods";
-            entry.engineBadge = @"边缘世界 · 独立子目录";
+            entry.engineBadge = @"边缘世界 · Steam工坊/独立子目录";
         }
         return;
     }
@@ -229,12 +240,15 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusDomain = @"slaythespire2";
         entry.defaultNexusGameName = @"Slay The Spire II";
         entry.defaultNexusGameId = 8916;
+        entry.defaultSteamAppId = 2868840;
+        entry.defaultSteamGameName = @"Slay the Spire 2";
+        entry.defaultHasSteamWorkshop = YES;
         if (isMadeira) {
             entry.defaultModSubdir = @"data/game/mods";
-            entry.engineBadge = @"杀戮尖塔2 (Madeira) · 独立子目录";
+            entry.engineBadge = @"杀戮尖塔2 (Madeira) · Steam工坊/独立子目录";
         } else {
             entry.defaultModSubdir = @"mods";
-            entry.engineBadge = @"杀戮尖塔2 (Godot/C#) · 独立子目录";
+            entry.engineBadge = @"杀戮尖塔2 (Godot/C#) · Steam工坊/独立子目录";
         }
         return;
     }
@@ -245,12 +259,15 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         entry.defaultNexusDomain = @"darkestdungeon";
         entry.defaultNexusGameName = @"Darkest Dungeon";
         entry.defaultNexusGameId = 804;
+        entry.defaultSteamAppId = 262060;
+        entry.defaultSteamGameName = @"暗黑地牢 Darkest Dungeon";
+        entry.defaultHasSteamWorkshop = YES;
         BOOL useDDGameRoot = isMadeira ||
                              [bid containsString:@"aai.darkest"] ||
                              [execName isEqualToString:@"darkest"] ||
                              (entry.documentsURL && [fm fileExistsAtPath:[entry.documentsURL URLByAppendingPathComponent:@"DarkestDungeon"].path]);
         entry.defaultModSubdir = useDDGameRoot ? @"DarkestDungeon/mods" : @"mods";
-        entry.engineBadge = isMadeira ? @"暗黑地牢 (Madeira) · 独立子目录" : @"暗黑地牢 (原生) · 独立子目录";
+        entry.engineBadge = isMadeira ? @"暗黑地牢 (Madeira) · Steam工坊/独立子目录" : @"暗黑地牢 (原生) · Steam工坊/独立子目录";
         return;
     }
 
@@ -261,51 +278,59 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         const char *gameName;
         NSInteger gameId;
         NSInteger gbGameId;
+        NSInteger steamAppId;
+        BOOL hasSteamWorkshop;
         const char *subdir;
         BOOL prefersSubfolder;
     } LCMHKnownGameRule;
 
     static const LCMHKnownGameRule kRules[] = {
-        {"01004ab00a260000", "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
-        {"darksouls",        "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
-        {"dark souls",       "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
-        {"黑暗之魂",          "darksoulsremastered", "Dark Souls Remastered", 2432,  6624, "mods/romfs", NO},
-        {"01008c8012920000", "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
-        {"dyinglight",       "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
-        {"dying light",      "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
-        {"消逝的光芒",        "dyinglight",          "Dying Light",            793,     0, "mods/romfs", NO},
-        {"0100b8e016f76000", "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
-        {"nier",             "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
-        {"尼尔",              "nierautomata",        "NieR: Automata",        1950,     0, "mods/romfs", NO},
-        {"0100f7e00c70e000", "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
-        {"hogwarts",         "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
-        {"霍格沃茨",          "hogwartslegacy",      "Hogwarts Legacy",       5113,     0, "mods/romfs", NO},
-        {"0100a250097f0000", "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
-        {"fighterz",         "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
-        {"龙珠",              "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246, "mods/romfs", NO},
-        {"01003b7023a12000", "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
-        {"01005e9023a14000", "atelierryza2",        "Atelier Ryza 2",           0,     0, "mods/romfs", NO},
-        {"0100729023a18000", "atelierryza3",        "Atelier Ryza 3",           0,     0, "mods/romfs", NO},
-        {"ryza",             "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
-        {"莱莎",              "atelierryza",         "Atelier Ryza",          3120,     0, "mods/romfs", NO},
-        {"0100b0701aa78000", "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
-        {"samurai remnant",  "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
-        {"盈月之仪",          "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, "mods/romfs", NO},
-        {"0100cd4012dca000", "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
-        {"sangokushi14",     "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
-        {"三国志14",          "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, "mods/romfs", NO},
-        {"slaythespire",     "slaythespire",        "Slay the Spire",        2342,  7526, "mods",       YES},
-        {"杀戮尖塔",          "slaythespire",        "Slay the Spire",        2342,  7526, "mods",       YES},
-        {"stardew",          "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods",       YES},
-        {"星露谷",            "stardewvalley",       "Stardew Valley",        1303,  6129, "Mods",       YES},
-        {"hollowknight",     "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
-        {"hollow knight",    "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
-        {"空洞骑士",          "hollowknight",        "Hollow Knight",         2490,  6136, "mods",       YES},
-        {"balatro",          "balatro",             "Balatro",               6193,     0, "Mods",       YES},
-        {"skyrim",           "skyrimspecialedition","Skyrim Special Edition",1704,     0, "mods",       YES},
-        {"witcher",          "witcher3",            "The Witcher 3",          952,     0, "mods",       YES},
-        {"cyberpunk",        "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, "mods",       NO},
-        {"persona5",         "persona5royal",       "Persona 5 Royal",       4945, 16951, "mods/romfs", NO},
+        {"01004ab00a260000", "darksoulsremastered", "Dark Souls Remastered", 2432,  6624,  570940, NO,  "mods/romfs", NO},
+        {"darksouls",        "darksoulsremastered", "Dark Souls Remastered", 2432,  6624,  570940, NO,  "mods/romfs", NO},
+        {"dark souls",       "darksoulsremastered", "Dark Souls Remastered", 2432,  6624,  570940, NO,  "mods/romfs", NO},
+        {"黑暗之魂",          "darksoulsremastered", "Dark Souls Remastered", 2432,  6624,  570940, NO,  "mods/romfs", NO},
+        {"01008c8012920000", "dyinglight",          "Dying Light",            793,     0,  239140, YES, "mods/romfs", NO},
+        {"dyinglight",       "dyinglight",          "Dying Light",            793,     0,  239140, YES, "mods/romfs", NO},
+        {"dying light",      "dyinglight",          "Dying Light",            793,     0,  239140, YES, "mods/romfs", NO},
+        {"消逝的光芒",        "dyinglight",          "Dying Light",            793,     0,  239140, YES, "mods/romfs", NO},
+        {"0100b8e016f76000", "nierautomata",        "NieR: Automata",        1950,     0,  524220, NO,  "mods/romfs", NO},
+        {"nier",             "nierautomata",        "NieR: Automata",        1950,     0,  524220, NO,  "mods/romfs", NO},
+        {"尼尔",              "nierautomata",        "NieR: Automata",        1950,     0,  524220, NO,  "mods/romfs", NO},
+        {"0100f7e00c70e000", "hogwartslegacy",      "Hogwarts Legacy",       5113,     0,  990080, NO,  "mods/romfs", NO},
+        {"hogwarts",         "hogwartslegacy",      "Hogwarts Legacy",       5113,     0,  990080, NO,  "mods/romfs", NO},
+        {"霍格沃茨",          "hogwartslegacy",      "Hogwarts Legacy",       5113,     0,  990080, NO,  "mods/romfs", NO},
+        {"0100a250097f0000", "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
+        {"fighterz",         "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
+        {"龙珠",              "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
+        {"01003b7023a12000", "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
+        {"01005e9023a14000", "atelierryza2",        "Atelier Ryza 2",           0,     0, 1257290, NO,  "mods/romfs", NO},
+        {"0100729023a18000", "atelierryza3",        "Atelier Ryza 3",           0,     0, 1999770, NO,  "mods/romfs", NO},
+        {"ryza",             "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
+        {"莱莎",              "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
+        {"0100b0701aa78000", "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, 1902690, NO,  "mods/romfs", NO},
+        {"samurai remnant",  "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, 1902690, NO,  "mods/romfs", NO},
+        {"盈月之仪",          "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, 1902690, NO,  "mods/romfs", NO},
+        {"0100cd4012dca000", "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
+        {"sangokushi14",     "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
+        {"三国志14",          "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
+        {"slaythespire",     "slaythespire",        "Slay the Spire",        2342,  7526,  646570, YES, "mods",       YES},
+        {"杀戮尖塔",          "slaythespire",        "Slay the Spire",        2342,  7526,  646570, YES, "mods",       YES},
+        {"stardew",          "stardewvalley",       "Stardew Valley",        1303,  6129,  413150, NO,  "Mods",       YES},
+        {"星露谷",            "stardewvalley",       "Stardew Valley",        1303,  6129,  413150, NO,  "Mods",       YES},
+        {"hollowknight",     "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
+        {"hollow knight",    "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
+        {"空洞骑士",          "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
+        {"balatro",          "balatro",             "Balatro",               6193,     0, 2379780, NO,  "Mods",       YES},
+        {"skyrim",           "skyrimspecialedition","Skyrim Special Edition",1704,     0,   72850, YES, "mods",       YES},
+        {"witcher",          "witcher3",            "The Witcher 3",          952,     0,  292030, YES, "mods",       YES},
+        {"cyberpunk",        "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, 1091500, NO,  "mods",       NO},
+        {"persona5",         "persona5royal",       "Persona 5 Royal",       4945, 16951, 1687950, NO,  "mods/romfs", NO},
+        {"terraria",         "terraria",            "Terraria",               208,     0,  105600, YES, "mods",       YES},
+        {"泰拉瑞亚",          "terraria",            "Terraria",               208,     0,  105600, YES, "mods",       YES},
+        {"dontstarve",       "dontstarvetogether",  "Don't Starve Together",  854,     0,  322330, YES, "mods",       YES},
+        {"饥荒",              "dontstarvetogether",  "Don't Starve Together",  854,     0,  322330, YES, "mods",       YES},
+        {"projectzomboid",   "projectzomboid",      "Project Zomboid",       1212,     0,  108600, YES, "mods",       YES},
+        {"僵毁",              "projectzomboid",      "Project Zomboid",       1212,     0,  108600, YES, "mods",       YES},
     };
 
     NSString *matchHaystack = tidUpper.length ? [NSString stringWithFormat:@"%@ %@", combined, tidUpper.lowercaseString] : combined;
@@ -319,6 +344,9 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
             entry.defaultNexusGameId = kRules[i].gameId;
             entry.defaultGameBananaGameId = kRules[i].gbGameId;
             if (kRules[i].gbGameId > 0) entry.defaultGameBananaGameName = entry.defaultNexusGameName;
+            entry.defaultSteamAppId = kRules[i].steamAppId;
+            entry.defaultSteamGameName = entry.defaultNexusGameName;
+            entry.defaultHasSteamWorkshop = kRules[i].hasSteamWorkshop;
             entry.defaultModSubdir = [NSString stringWithUTF8String:kRules[i].subdir];
             matchedPrefersSubfolder = kRules[i].prefersSubfolder;
             matchedKnownRule = YES;
@@ -335,6 +363,9 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         if (remoteHit.nexusGameId > 0) entry.defaultNexusGameId = remoteHit.nexusGameId;
         if (remoteHit.gameBananaGameId > 0) entry.defaultGameBananaGameId = remoteHit.gameBananaGameId;
         if (remoteHit.gameBananaGameName.length > 0) entry.defaultGameBananaGameName = remoteHit.gameBananaGameName;
+        if (remoteHit.steamAppId > 0) entry.defaultSteamAppId = remoteHit.steamAppId;
+        if (remoteHit.steamGameName.length > 0) entry.defaultSteamGameName = remoteHit.steamGameName;
+        if (remoteHit.hasSteamWorkshop >= 0) entry.defaultHasSteamWorkshop = (remoteHit.hasSteamWorkshop > 0);
         if (remoteHit.modSubdir.length > 0) entry.defaultModSubdir = remoteHit.modSubdir;
         if (remoteHit.adapter >= 0 && remoteHit.adapter <= LCMHModAdapterModSubfolder) {
             entry.defaultAdapter = (LCMHModAdapterType)remoteHit.adapter;

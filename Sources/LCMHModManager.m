@@ -89,6 +89,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self.gameBananaGameName) d[@"gameBananaGameName"] = self.gameBananaGameName;
     if (self.thunderstoreSlug) d[@"thunderstoreSlug"] = self.thunderstoreSlug;
     if (self.thunderstoreName) d[@"thunderstoreName"] = self.thunderstoreName;
+    if (self.steamAppId > 0) d[@"steamAppId"] = @(self.steamAppId);
+    if (self.steamGameName) d[@"steamGameName"] = self.steamGameName;
     if (self.customModSubdir) d[@"customModSubdir"] = self.customModSubdir;
     d[@"adapterOverride"] = @(self.adapterOverride);
     if (self.kpkaVersionOverride >= 0) d[@"kpkaVersionOverride"] = @(self.kpkaVersionOverride);
@@ -105,6 +107,8 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     c.gameBananaGameName = [dict[@"gameBananaGameName"] isKindOfClass:NSString.class] ? dict[@"gameBananaGameName"] : nil;
     c.thunderstoreSlug = [dict[@"thunderstoreSlug"] isKindOfClass:NSString.class] ? dict[@"thunderstoreSlug"] : nil;
     c.thunderstoreName = [dict[@"thunderstoreName"] isKindOfClass:NSString.class] ? dict[@"thunderstoreName"] : nil;
+    c.steamAppId = [dict[@"steamAppId"] integerValue];
+    c.steamGameName = [dict[@"steamGameName"] isKindOfClass:NSString.class] ? dict[@"steamGameName"] : nil;
     c.customModSubdir = [dict[@"customModSubdir"] isKindOfClass:NSString.class] ? dict[@"customModSubdir"] : nil;
     c.adapterOverride = (dict[@"adapterOverride"] != nil) ? [dict[@"adapterOverride"] integerValue] : -1;
     c.kpkaVersionOverride = (dict[@"kpkaVersionOverride"] != nil) ? [dict[@"kpkaVersionOverride"] integerValue] : -1;
@@ -327,6 +331,24 @@ static void * const kLCMHWorkQueueSpecificKey = (void *)&kLCMHWorkQueueSpecificK
     LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
     if (ov.thunderstoreName.length > 0) return ov.thunderstoreName;
     return game.defaultThunderstoreName;
+}
+
+- (NSInteger)effectiveSteamAppIdForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.steamAppId > 0) return ov.steamAppId;
+    return game.defaultSteamAppId;
+}
+
+- (nullable NSString *)effectiveSteamGameNameForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.steamGameName.length > 0) return ov.steamGameName;
+    return game.defaultSteamGameName;
+}
+
+- (BOOL)effectiveHasSteamWorkshopForGame:(LCMHGameEntry *)game {
+    LCMHGameOverrideConfig *ov = [self overrideConfigForGameKey:game.gameKey];
+    if (ov.steamAppId > 0) return YES; // User manually bound a Steam AppID
+    return game.defaultHasSteamWorkshop && game.defaultSteamAppId > 0;
 }
 
 - (NSString *)effectiveModSubdirForGame:(LCMHGameEntry *)game {

@@ -34,6 +34,9 @@ typedef NS_ENUM(NSInteger, LCMHModAdapterType) {
 @property (nonatomic, copy, nullable) NSString *defaultGameBananaGameName;
 @property (nonatomic, copy, nullable) NSString *defaultThunderstoreSlug;
 @property (nonatomic, copy, nullable) NSString *defaultThunderstoreName;
+@property (nonatomic, assign) NSInteger defaultSteamAppId;
+@property (nonatomic, copy, nullable) NSString *defaultSteamGameName;
+@property (nonatomic, assign) BOOL defaultHasSteamWorkshop;
 @property (nonatomic, copy) NSString *defaultModSubdir; // Relative to game's Documents/
 @property (nonatomic, copy, nullable) NSString *switchTitleId;
 @property (nonatomic, copy) NSString *engineBadge;

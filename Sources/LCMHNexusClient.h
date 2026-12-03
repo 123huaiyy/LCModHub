@@ -14,6 +14,7 @@ typedef NS_ENUM(NSInteger, LCMHWorkshopSource) {
     LCMHWorkshopSourceGitHub = 3,
     LCMHWorkshopSourceModrinth = 4,
     LCMHWorkshopSourceWebPortals = 5,
+    LCMHWorkshopSourceSteamWorkshop = 6,
 };
 
 typedef NS_ENUM(NSInteger, LCMHNexusSortMode) {
@@ -52,6 +53,8 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
 @property (nonatomic, copy, nullable) NSString *directDownloadUrl; // Direct CDN URL (e.g. Thunderstore latest)
 @property (nonatomic, copy, nullable) NSString *latestVersion;
 @property (nonatomic, assign) uint64_t fileSizeBytes;
+@property (nonatomic, assign) uint64_t steamHContentId; // Steam Workshop SteamPipe manifest GID (if modern Depot UGC)
+@property (nonatomic, assign) uint64_t steamPublishedFileId; // Full 64-bit Steam Workshop publishedfileid
 @property (nonatomic, assign) NSInteger endorsements;
 @property (nonatomic, assign) NSInteger downloads;
 @property (nonatomic, copy, nullable) NSString *updatedAt;

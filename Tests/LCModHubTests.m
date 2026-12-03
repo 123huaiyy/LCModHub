@@ -7,7 +7,13 @@
 #import "../Sources/LCMHModManager.h"
 #import "../Sources/LCMHDownloader.h"
 #import "../Sources/LCMHNexusClient.h"
+#import "../Sources/LCMHSteamWorkshopClient.h"
+#import <Security/Security.h>
 #import <zlib.h>
+#import <lzma.h>
+#if defined(LCMH_USE_ZSTD) && LCMH_USE_ZSTD
+#import <zstd.h>
+#endif
 #include <arpa/inet.h>
 #include <assert.h>
 #include <netinet/in.h>
@@ -1616,9 +1622,262 @@ static void TestAutoProbeAndSelfHeal(NSURL *tmpDir) {
     printf("  [PASS] Zero-Hardcode DMROMFS1/KPKA/runtime.args Auto-Probe, Folder Sniffer, Remote profiles.json & One-Tap Self-Heal\n");
 }
 
+static void t_pbVarint(NSMutableData *d, uint64_t v) {
+    uint8_t b;
+    do {
+        b = (uint8_t)(v & 0x7FULL);
+        v >>= 7;
+        if (v) b |= 0x80U;
+        [d appendBytes:&b length:1];
+    } while (v);
+}
+static void t_pbFV(NSMutableData *d, uint32_t fn, uint64_t v) { t_pbVarint(d, ((uint64_t)fn << 3) | 0); t_pbVarint(d, v); }
+static void t_pbFB(NSMutableData *d, uint32_t fn, NSData *b) { t_pbVarint(d, ((uint64_t)fn << 3) | 2); t_pbVarint(d, b.length); [d appendData:b]; }
+
+static void TestSteamWorkshopEngine(NSURL *tmpDir) {
+    // 1. JWT SteamID64 extraction (base64url without padding)
+    NSString *jwtPayloadJson = @"{\"iss\":\"steam\",\"sub\":\"76561198087219327\",\"exp\":2000000000}";
+    NSString *b64 = [[jwtPayloadJson dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+    b64 = [[b64 stringByReplacingOccurrencesOfString:@"+" withString:@"-"] stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    b64 = [b64 stringByReplacingOccurrencesOfString:@"=" withString:@""];
+    NSString *fakeJWT = [NSString stringWithFormat:@"eyJhbGciOiJFZERTQSJ9.%@.sig", b64];
+    assert(LCMHSteamExtractSteamIdFromJWT(fakeJWT) == 76561198087219327ULL);
+    assert(LCMHSteamExtractSteamIdFromJWT(@"invalid") == 0);
+
+    // 2. RSA PKCS#1 DER builder + password encryption (test with a real 2048-bit key generated via SecKeyCreateRandomKey? Use fixed 1024-bit synthetic modulus or real SecKey!)
+    NSDictionary *rsaParams = @{
+        (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
+        (__bridge id)kSecAttrKeySizeInBits: @2048,
+    };
+    SecKeyRef privKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)rsaParams, NULL);
+    assert(privKey != NULL);
+    SecKeyRef pubKey = SecKeyCopyPublicKey(privKey);
+    assert(pubKey != NULL);
+    NSData *derCheck = (__bridge_transfer NSData *)SecKeyCopyExternalRepresentation(pubKey, NULL);
+    assert(derCheck.length > 256);
+    // Extract raw modulus & exponent from PKCS#1 DER and roundtrip through our DER builder + hex encryptor!
+    const uint8_t *dp = (const uint8_t *)derCheck.bytes;
+    assert(dp[0] == 0x30);
+    NSUInteger p = (dp[1] & 0x80) ? (2 + (dp[1] & 0x7F)) : 2;
+    assert(dp[p] == 0x02); p++;
+    NSUInteger mlen = (dp[p] & 0x80) ? (((dp[p] & 0x7F) == 2) ? ((dp[p+1] << 8) | dp[p+2]) : dp[p+1]) : dp[p];
+    p += (dp[p] & 0x80) ? (1 + (dp[p] & 0x7F)) : 1;
+    if (dp[p] == 0) { p++; mlen--; }
+    NSData *modBytes = [NSData dataWithBytes:dp + p length:mlen];
+    p += mlen;
+    assert(dp[p] == 0x02); p++;
+    NSUInteger elen = dp[p++];
+    NSData *expBytes = [NSData dataWithBytes:dp + p length:elen];
+    NSMutableString *modHex = [NSMutableString stringWithCapacity:modBytes.length * 2];
+    for (NSUInteger i = 0; i < modBytes.length; i++) [modHex appendFormat:@"%02x", ((const uint8_t *)modBytes.bytes)[i]];
+    NSMutableString *expHex = [NSMutableString stringWithCapacity:expBytes.length * 2];
+    for (NSUInteger i = 0; i < expBytes.length; i++) [expHex appendFormat:@"%02x", ((const uint8_t *)expBytes.bytes)[i]];
+
+    NSError *err = nil;
+    NSString *encB64 = LCMHSteamEncryptPasswordWithRSAHex(@"MyLegitSteamPass!2026", modHex, expHex, &err);
+    assert(encB64.length > 100 && err == nil);
+    NSData *encData = [[NSData alloc] initWithBase64EncodedString:encB64 options:0];
+    NSData *decPass = (__bridge_transfer NSData *)SecKeyCreateDecryptedData(privKey, kSecKeyAlgorithmRSAEncryptionPKCS1, (__bridge CFDataRef)encData, NULL);
+    assert(decPass != nil && [[[NSString alloc] initWithData:decPass encoding:NSUTF8StringEncoding] isEqualToString:@"MyLegitSteamPass!2026"]);
+    CFRelease(pubKey);
+    CFRelease(privKey);
+
+    // 3. Steam AES-256 SymmetricEncrypt / SymmetricDecrypt roundtrip
+    uint8_t keyBytes[32];
+    for (int i = 0; i < 32; i++) keyBytes[i] = (uint8_t)(0xA5 ^ (i * 7));
+    NSData *depotKey = [NSData dataWithBytes:keyBytes length:32];
+    NSData *samplePlain = [@"<ModMetaData><name>Steam Workshop Test Mod</name><supportedVersions><li>1.5</li></supportedVersions></ModMetaData>" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *cipher = LCMHSteamSymmetricEncrypt(samplePlain, depotKey, &err);
+    assert(cipher.length >= 32 && err == nil);
+    NSData *roundtrip = LCMHSteamSymmetricDecrypt(cipher, depotKey, &err);
+    assert([roundtrip isEqualToData:samplePlain] && err == nil);
+
+    // 4. All 3 Valve chunk decompressors: VSZa (Zstd), VZ (LZMA), PK (ZIP)
+#if defined(LCMH_USE_ZSTD) && LCMH_USE_ZSTD
+    {
+        size_t bound = ZSTD_compressBound(samplePlain.length);
+        NSMutableData *zframe = [NSMutableData dataWithLength:bound];
+        size_t zlen = ZSTD_compress(zframe.mutableBytes, bound, samplePlain.bytes, samplePlain.length, 3);
+        assert(!ZSTD_isError(zlen));
+        zframe.length = zlen;
+        NSMutableData *vsza = [NSMutableData data];
+        [vsza appendBytes:"VSZa" length:4];
+        uint32_t hdrCrc = (uint32_t)crc32(0, (const Bytef *)samplePlain.bytes, (uInt)samplePlain.length);
+        uint8_t u4[4]; t_wr32(u4, hdrCrc); [vsza appendBytes:u4 length:4];
+        [vsza appendData:zframe];
+        uint8_t foot[15] = {0};
+        t_wr32(foot, hdrCrc);
+        t_wr32(foot + 4, (uint32_t)samplePlain.length);
+        memcpy(foot + 12, "zsv", 3);
+        [vsza appendBytes:foot length:15];
+        NSData *outZ = LCMHSteamDecompressChunkPayload(vsza, (uint32_t)samplePlain.length, &err);
+        assert([outZ isEqualToData:samplePlain] && err == nil);
+    }
+#endif
+    {
+        // Build VZ (LZMA) chunk
+        lzma_options_lzma opt;
+        lzma_lzma_preset(&opt, 3);
+        lzma_stream ls = LZMA_STREAM_INIT;
+        assert(lzma_alone_encoder(&ls, &opt) == LZMA_OK);
+        ls.next_in = (const uint8_t *)samplePlain.bytes;
+        ls.avail_in = samplePlain.length;
+        uint8_t lbuf[4096];
+        ls.next_out = lbuf;
+        ls.avail_out = sizeof(lbuf);
+        assert(lzma_code(&ls, LZMA_FINISH) == LZMA_STREAM_END);
+        size_t aloneLen = sizeof(lbuf) - ls.avail_out;
+        lzma_end(&ls);
+        assert(aloneLen > 13);
+        NSMutableData *vz = [NSMutableData data];
+        [vz appendBytes:"VZa\x01\x02\x03\x04" length:7];
+        [vz appendBytes:lbuf length:5]; // 5-byte LZMA properties
+        [vz appendBytes:lbuf + 13 length:aloneLen - 13];
+        uint8_t vzFoot[10];
+        t_wr32(vzFoot, (uint32_t)crc32(0, (const Bytef *)samplePlain.bytes, (uInt)samplePlain.length));
+        t_wr32(vzFoot + 4, (uint32_t)samplePlain.length);
+        vzFoot[8] = 'z'; vzFoot[9] = 'v';
+        [vz appendBytes:vzFoot length:10];
+        NSData *outL = LCMHSteamDecompressChunkPayload(vz, (uint32_t)samplePlain.length, &err);
+        assert([outL isEqualToData:samplePlain] && err == nil);
+    }
+    {
+        // Build PK (ZIP) chunk
+        NSURL *zurl = [tmpDir URLByAppendingPathComponent:@"steam_chunk.zip"];
+        assert([LCMHZipArchive createZipAtURL:zurl fromEntries:@{@"chunk": samplePlain} error:&err]);
+        NSData *zipChunk = [NSData dataWithContentsOfURL:zurl];
+        NSData *outP = LCMHSteamDecompressChunkPayload(zipChunk, (uint32_t)samplePlain.length, &err);
+        assert([outP isEqualToData:samplePlain] && err == nil);
+    }
+
+    // 5. ZIP-wrapped SteamPipe ContentManifest with AES-256 encrypted filenames + path traversal guard
+    {
+        NSData *goodNameEnc = LCMHSteamSymmetricEncrypt([@"About\\About.xml\0" dataUsingEncoding:NSUTF8StringEncoding], depotKey, &err);
+        NSData *badNameEnc  = LCMHSteamSymmetricEncrypt([@"..\\..\\evil.txt\0" dataUsingEncoding:NSUTF8StringEncoding], depotKey, &err);
+        NSMutableData *chPB = [NSMutableData data];
+        uint8_t sha[20] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20};
+        t_pbFB(chPB, 1, [NSData dataWithBytes:sha length:20]);
+        t_pbFV(chPB, 3, 0);
+        t_pbFV(chPB, 4, (uint64_t)samplePlain.length);
+        t_pbFV(chPB, 5, 128);
+
+        NSMutableData *fGood = [NSMutableData data];
+        t_pbFB(fGood, 1, [[goodNameEnc base64EncodedStringWithOptions:0] dataUsingEncoding:NSUTF8StringEncoding]);
+        t_pbFV(fGood, 2, (uint64_t)samplePlain.length);
+        t_pbFV(fGood, 3, 0);
+        t_pbFB(fGood, 6, chPB);
+
+        NSMutableData *fBad = [NSMutableData data];
+        t_pbFB(fBad, 1, [[badNameEnc base64EncodedStringWithOptions:0] dataUsingEncoding:NSUTF8StringEncoding]);
+        t_pbFV(fBad, 2, 10);
+        t_pbFV(fBad, 3, 0);
+
+        NSMutableData *payloadPB = [NSMutableData data];
+        t_pbFB(payloadPB, 1, fGood);
+        t_pbFB(payloadPB, 1, fBad);
+
+        NSMutableData *metaPB = [NSMutableData data];
+        t_pbFV(metaPB, 1, 294100);
+        t_pbFV(metaPB, 4, 1); // filenames_encrypted = YES
+
+        NSMutableData *rawMan = [NSMutableData data];
+        uint8_t sh[8];
+        t_wr32(sh, 0x71F617D0U); t_wr32(sh + 4, (uint32_t)payloadPB.length);
+        [rawMan appendBytes:sh length:8]; [rawMan appendData:payloadPB];
+        t_wr32(sh, 0x1F4812BEU); t_wr32(sh + 4, (uint32_t)metaPB.length);
+        [rawMan appendBytes:sh length:8]; [rawMan appendData:metaPB];
+        t_wr32(sh, 0x32C415ABU); t_wr32(sh + 4, 0);
+        [rawMan appendBytes:sh length:8];
+
+        NSURL *mzip = [tmpDir URLByAppendingPathComponent:@"manifest.zip"];
+        assert([LCMHZipArchive createZipAtURL:mzip fromEntries:@{@"z": rawMan} error:&err]);
+        NSArray<LCMHSteamManifestFile *> *parsed = LCMHSteamParseContentManifest([NSData dataWithContentsOfURL:mzip], depotKey, &err);
+        assert(parsed.count == 1 && err == nil);
+        assert([parsed[0].relativePath isEqualToString:@"About/About.xml"]);
+        assert(parsed[0].chunks.count == 1 && parsed[0].chunks[0].cbOriginal == samplePlain.length);
+    }
+
+    // 6. Steam3 EMsgMulti (gzipped) unpacking
+    {
+        NSMutableData *sub1 = [NSMutableData data];
+        uint8_t h1[8]; t_wr32(h1, 751U | 0x80000000U); t_wr32(h1 + 4, 0);
+        [sub1 appendBytes:h1 length:8];
+        [sub1 appendBytes:"ABC" length:3];
+
+        NSMutableData *concat = [NSMutableData data];
+        uint8_t sz4[4]; t_wr32(sz4, (uint32_t)sub1.length);
+        [concat appendBytes:sz4 length:4]; [concat appendData:sub1];
+        [concat appendBytes:sz4 length:4]; [concat appendData:sub1];
+
+        z_stream zs; memset(&zs, 0, sizeof(zs));
+        assert(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+        zs.next_in = (Bytef *)concat.bytes; zs.avail_in = (uInt)concat.length;
+        uint8_t gz[512]; zs.next_out = gz; zs.avail_out = sizeof(gz);
+        assert(deflate(&zs, Z_FINISH) == Z_STREAM_END);
+        NSData *gzData = [NSData dataWithBytes:gz length:sizeof(gz) - zs.avail_out];
+        deflateEnd(&zs);
+
+        NSMutableData *multiBody = [NSMutableData data];
+        t_pbFV(multiBody, 1, (uint64_t)concat.length);
+        t_pbFB(multiBody, 2, gzData);
+
+        NSMutableData *multiPkt = [NSMutableData data];
+        uint8_t mh[8]; t_wr32(mh, 1U | 0x80000000U); t_wr32(mh + 4, 0);
+        [multiPkt appendBytes:mh length:8]; [multiPkt appendData:multiBody];
+
+        NSArray *unpacked = LCMHSteamUnpackCMPacket(multiPkt);
+        assert(unpacked.count == 2);
+        assert([unpacked[0][@"emsg"] unsignedIntValue] == 751U);
+    }
+
+    // 7. Workshop HTML ID extraction, URL parser, PublishedFileDetails JSON & AppID auto-mapping
+    {
+        BOOL unavail = NO;
+        NSString *okHTML = @"<div class=\"workshopBrowseItems\"><a href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077\"></a><a href=\"filedetails/?id=818773962\"></a><a href=\"filedetails/?id=2009463077\"></a></div>";
+        NSArray<NSString *> *ids = LCMHSteamExtractWorkshopIdsFromBrowseHTML(okHTML, &unavail);
+        assert(!unavail && ids.count == 2 && [ids[0] isEqualToString:@"2009463077"] && [ids[1] isEqualToString:@"818773962"]);
+
+        BOOL unavail2 = NO;
+        NSArray<NSString *> *emptyIds = LCMHSteamExtractWorkshopIdsFromBrowseHTML(@"<html><body>There is no Workshop for this app</body></html>", &unavail2);
+        assert(unavail2 && emptyIds.count == 0);
+
+        assert(LCMHSteamExtractPublishedFileIdFromInput(@"https://steamcommunity.com/sharedfiles/filedetails/?id=3847749746&searchtext=abc") == 3847749746ULL);
+        assert(LCMHSteamExtractPublishedFileIdFromInput(@"2009463077") == 2009463077ULL);
+
+        NSString *sampleJSON = @"{\"response\":{\"publishedfiledetails\":[{\"publishedfileid\":\"2009463077\",\"result\":1,\"consumer_app_id\":294100,\"title\":\"Harmony\",\"description\":\"[b]C# Harmony[/b] library\",\"file_size\":\"7830591\",\"hcontent_file\":\"5298988286550147164\",\"file_url\":\"\",\"subscriptions\":3382598,\"favorited\":99000,\"preview_url\":\"https://example.com/p.jpg\",\"tags\":[{\"tag\":\"Mod\"}]}]}}";
+        NSArray<LCMHNexusModItem *> *mods = LCMHSteamParsePublishedFileDetailsJSON([sampleJSON dataUsingEncoding:NSUTF8StringEncoding], LCMHModAdapterModSubfolder);
+        assert(mods.count == 1);
+        assert(mods[0].source == LCMHWorkshopSourceSteamWorkshop);
+        assert(mods[0].steamPublishedFileId == 2009463077ULL);
+        assert(mods[0].steamHContentId == 5298988286550147164ULL);
+        assert(mods[0].gameId == 294100);
+        // RimWorld Harmony should be relaxed yellow (managed C#), NOT red incompatible!
+        assert(mods[0].compatLevel != LCMHCompatIncompatible);
+
+        // Verify built-in Steam Workshop mapping across games
+        LCMHGameEntry *rw = [LCMHGameEntry new]; rw.displayName = @"边缘世界"; rw.bundleId = @"com.samilry.port17"; rw.folderName = @"Port17.app"; rw.bundleURL = tmpDir;
+        [LCMHHostBridge classifyGameEntry:rw infoPlist:@{@"CFBundleExecutable": @"Port17Host"}];
+        assert(rw.defaultSteamAppId == 294100 && rw.defaultHasSteamWorkshop == YES);
+
+        LCMHGameEntry *sts2 = [LCMHGameEntry new]; sts2.displayName = @"杀戮尖塔2"; sts2.bundleId = @"cv.o.sts2"; sts2.folderName = @"STS2.app"; sts2.bundleURL = tmpDir;
+        [LCMHHostBridge classifyGameEntry:sts2 infoPlist:@{@"CFBundleExecutable": @"STS2"}];
+        assert(sts2.defaultSteamAppId == 2868840 && sts2.defaultHasSteamWorkshop == YES);
+
+        LCMHGameEntry *dd = [LCMHGameEntry new]; dd.displayName = @"暗黑地牢"; dd.bundleId = @"org.aai.darkest.ios"; dd.folderName = @"Darkest.app"; dd.bundleURL = tmpDir;
+        [LCMHHostBridge classifyGameEntry:dd infoPlist:@{@"CFBundleExecutable": @"darkest"}];
+        assert(dd.defaultSteamAppId == 262060 && dd.defaultHasSteamWorkshop == YES);
+
+        LCMHGameEntry *prag = [LCMHGameEntry new]; prag.displayName = @"PRAGMATA"; prag.bundleId = @"org.nxnative.0400c76024710000"; prag.folderName = @"PRAGMATA.app"; prag.bundleURL = tmpDir;
+        [LCMHHostBridge classifyGameEntry:prag infoPlist:@{@"CFBundleExecutable": @"dmios"}];
+        assert(prag.defaultSteamAppId == 3357650 && prag.defaultHasSteamWorkshop == NO);
+    }
+
+    printf("  [PASS] Steam Workshop Engine (JWT, RSA PKCS#1, AES-256, VSZa Zstd / VZ LZMA / PK ZIP, Encrypted Manifest, EMsgMulti, HTML/JSON & AppID Map)\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.4.1 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.5.0 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -1633,6 +1892,7 @@ int main(int argc, const char * argv[]) {
         TestDmIOSOverlayGuardMerge();
         TestPRAGMATAAndNonSwitchPipelines(tmpDir);
         TestAutoProbeAndSelfHeal(tmpDir);
+        TestSteamWorkshopEngine(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -1642,7 +1902,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.4.1 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.5.0 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

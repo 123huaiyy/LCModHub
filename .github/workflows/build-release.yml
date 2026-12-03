@@ -48,19 +48,20 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（关键修复：RE Engine `runtime.args` `PatchVersion` 自动提权，彻底解决识质存在 `patch_004` 被游戏忽略！）
+          ## LCModHub __TAG__（全新接入 Steam 创意工坊 · 官方 SteamPipe 协议 + 正版账号所有权校验 + Zstd 静态解码）
 
-          独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态）。
+          独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4` + `libzstd 1.5.6`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态）。
 
-          ### 本版关键修复 (__TAG__)
-          - **🔥 彻底解决 PRAGMATA（识质存在）及未来 RE Engine Switch 2 游戏 Mod `patch_004+` 不生效的根本原因**：
-            - 通过反汇编 PRAGMATA Switch 2 原生可执行文件（`0x0159004c..0x01590430`）确认：RE Engine 启动时会读取 `rom:/natives/NSW2/runtime.args` 中的 `/Environment/Package/PatchVersion:3`，并严格执行 `for (i = 1; i <= PatchVersion; i++)` 加载 `re_chunk_000.pak.patch_%03d.pak`——导致 `patch_004.pak` 根本不会被游戏尝试打开！
-            - **零硬编码自动探测与无损覆写**：部署 Mod 或执行「一键自愈」时，LCModHub 直接从游戏本体 `RomFS.img` / `romfs/` 读取原版 `natives/NSW2/runtime.args`（保留原 UTF-16LE BOM 与 CRLF），仅当部署的 Mod 补丁槽位高于本体 `PatchVersion` 时，自动在 `Documents/mods/romfs/natives/NSW2/runtime.args` 中将 `PatchVersion` 精准提升至当前最高槽位（如 `3 → 4`），同时与 IPA 自带的 `pragmata-textures`（`patch_003.pak`）完美共存、互不冲突；禁用或删除全部 Mod 时自动清理。
-            - **机内「🩺 Mod 体检与一键自愈」同步升级**：自动检测 `runtime.args` 补丁上限是否低于当前 Mod 补丁槽位，一键自愈即可立刻补齐。
-          - **完整保留 v1.4.0 / v1.3.1 全部能力**：零硬编码 RomFS/PAK/TEX 自探测引擎、未知游戏目录自动嗅探、`profiles.json` 在线热更新、Switch 2 GDeflate + NVN2 贴图自动转码与 DmIOS 启动器 `DM_ROMFS_OVERLAY` 挂载保护。
+          ### 本版核心更新 (__TAG__)
+          - **🎮 全新接入原生 Steam 创意工坊（Steam Workshop）分栏**：
+            - 自动识别支持 Steam 创意工坊的游戏（**边缘世界 RimWorld `294100`、杀戮尖塔 2 `2868840`、暗黑地牢 `262060`、消逝的光芒 `239140`、杀戮尖塔 1 `646570`、巫师 3、泰拉瑞亚、饥荒等**），也支持全站搜中文/英文游戏名或直接输 AppID 绑定任意游戏，以及直接粘贴工坊 ID / 链接秒查。
+            - 无 Steam 创意工坊的游戏（如 PRAGMATA、MHRise、MHGU、三国志14 等）自动提示无工坊并引导切回 N网 / 香蕉网 / 开源直下。
+            - **🛡️ 严格正版所有权校验（无对应正版 Steam 账号无法下载）**：内置官方 Valve `IAuthenticationService`（支持 **Steam 手机令牌扫码 / 本机 Steam App 一键批准** 及 **账号密码 + Steam Guard 令牌**，凭证仅加密存于本机 iOS 钥匙串），通过原生 `NSURLSessionWebSocketTask` 走 Valve Steam3 CM + SteamPipe CDN 协议获取解密密钥与分块；若账号未拥有对应正版游戏，Steam 服务器将直接拒绝下发密钥并明确提示无法下载。
+            - **⚡ 静态集成 `libzstd 1.5.6`**：原生在手机端极速解密并解压 SteamPipe 全系列分块（`VSZa` Zstd、`VZ` LZMA、`PK` ZIP），下载完成自动送入各游戏适配引擎一键启用。
+          - **完整保留 v1.4.1 全部能力**：PRAGMATA / RE Engine Switch 2 `runtime.args` `PatchVersion` 自动提权、零硬编码 RomFS/PAK/TEX 自动探测、机内「🩺 Mod 体检与一键自愈」、N网/香蕉网/GitHub/Thunderstore/Modrinth/3DM 全站浏览与类 Motrix 多线程加速下载。
 
           ### 包含文件
-          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 16 组宿主端到端单元测试通过）
+          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 17 组宿主端到端单元测试通过）
           - `SHA256SUMS.txt`：SHA-256 校验和
           EOF
           sed "s/^          //; s/__TAG__/${TAG}/g" dist/release_notes.raw.md > dist/release_notes.md

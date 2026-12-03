@@ -1,11 +1,15 @@
 # LCModHub
 
-LiveContainer 手机端通用 **Mod 管理器 + NexusMods (N网) 创意工坊 + 怪物猎人崛起 PC→Switch 自动转换器**（独立 iOS `arm64` `.dylib` 模块）。
+LiveContainer 手机端通用 **Mod 管理器 + Steam 创意工坊 + NexusMods (N网) / 香蕉网 / 开源直下全站工坊 + RE Engine PC→Switch/Switch 2 自动转换器**（独立 iOS `arm64` `.dylib` 模块）。
 
 ## 特性一览
 
 - **严格宿主守护 & 零性能开销**：仅在 LiveContainer 宿主界面加载，进入任何 Guest 游戏 / 多任务子窗口 / SideStore 时瞬间退出；零方法交换（Zero Swizzling），与 `LCAnimeTheme.dylib` 和原版 LiveContainer 完美共存。
-- **类 Steam 创意工坊的 NexusMods (N网) 全站浏览**：
+- **🎮 原生 Steam 创意工坊（Steam Workshop）接入**：
+  - 自动匹配支持创意工坊的游戏（边缘世界 RimWorld、杀戮尖塔 2、暗黑地牢、消逝的光芒、杀戮尖塔 1、巫师 3、泰拉瑞亚等），无工坊的游戏自动提示；支持搜中文/英文游戏名或直接输 AppID 绑定，也可直接粘贴工坊 ID / 链接秒查。
+  - **正版账号所有权校验**：走 Valve 官方 Steam3 WebSocket CM + SteamPipe CDN 协议，支持 **Steam 手机扫码 / 本机 Steam App 一键批准** 与 **账号密码 + Steam Guard 令牌**（凭证加密存于本机钥匙串）。**没有对应正版游戏账号时，Steam 服务器将拒绝下发解密密钥，无法下载。**
+  - 静态内置 `libzstd` + `liblzma` + `zlib`，手机端原生解密解压 `VSZa` / `VZ` / `PK` 工坊分块并自动部署进游戏。
+- **多源 Mod 工坊与类 Motrix 多线程下载**：
   - 无需 API Key 即可搜索与浏览全站 3,000+ 款游戏的 Mod 卡片与文件列表。
   - 自动匹配常见游戏（怪物猎人崛起、黑暗之魂重制版、消逝的光芒、暗黑地牢、边缘世界、杀戮尖塔 2、尼尔机械纪元、霍格沃茨之遗等），也支持为任意已装游戏自定义绑定任意 N网游戏。
   - 免费账号通过内置 `WKWebView` 登录自己的 N网账号点击「Slow Download」即可由 `WKDownloadDelegate` 自动接管并导入安装；Premium 会员可填个人 API Key 直链高速下载。

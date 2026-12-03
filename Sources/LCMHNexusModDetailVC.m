@@ -5,6 +5,8 @@
 #import "LCMHDownloadSheetVC.h"
 #import "LCMHNexusWebDownloadVC.h"
 #import "LCMHEventQuestUnlocker.h"
+#import "LCMHSteamWorkshopClient.h"
+#import "LCMHSteamAuthVC.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #pragma mark - LCMHNexusModDetailVC
@@ -19,6 +21,7 @@
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIImageView *bannerImageView;
 @property (nonatomic, strong, nullable) UIAlertController *progressAlert;
+@property (nonatomic, strong, nullable) LCMHSteamDownloadHandle *activeSteamDownload;
 @end
 
 @implementation LCMHNexusModDetailVC
@@ -41,6 +44,7 @@
         case LCMHWorkshopSourceThunderstore: self.title = @"Thunderstore 详情"; break;
         case LCMHWorkshopSourceGitHub: self.title = @"GitHub Release 详情"; break;
         case LCMHWorkshopSourceModrinth: self.title = @"Modrinth 详情"; break;
+        case LCMHWorkshopSourceSteamWorkshop: self.title = @"Steam 创意工坊详情"; break;
         default: self.title = @"N 网 Mod 详情"; break;
     }
 
@@ -101,6 +105,7 @@
     else if (self.modItem.source == LCMHWorkshopSourceThunderstore) srcName = @"Thunderstore (免登录多线程直链)";
     else if (self.modItem.source == LCMHWorkshopSourceGitHub) srcName = @"GitHub Releases (开源多线程直链)";
     else if (self.modItem.source == LCMHWorkshopSourceModrinth) srcName = @"Modrinth (免登录多线程直链)";
+    else if (self.modItem.source == LCMHWorkshopSourceSteamWorkshop) srcName = @"Steam 创意工坊（需正版游戏账号校验）";
     metaLabel.text = [NSString stringWithFormat:@"%@ · 作者：%@ · 👍 %ld · 分类：%@",
                       srcName,
                       self.modItem.author.length ? self.modItem.author : @"未知",
@@ -125,10 +130,18 @@
     compatLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     compatLabel.textColor = accent;
     compatLabel.numberOfLines = 0;
-    compatLabel.text = [NSString stringWithFormat:@"%@：%@\n🎯 目标游戏：%@（已内置自动解压 ZIP / RAR / 7Z）",
-                        self.modItem.compatBadgeText.length ? self.modItem.compatBadgeText : @"兼容性评估",
-                        self.modItem.compatReason,
-                        self.targetGame.displayName];
+    if (self.modItem.source == LCMHWorkshopSourceSteamWorkshop) {
+        compatLabel.text = [NSString stringWithFormat:@"%@：%@\n🎯 目标游戏：%@（Steam 创意工坊 ID #%llu）\n🛡️ 正版账号说明：需登录已拥有此正版游戏的 Steam 账号方可下载（没有对应正版游戏账号无法下载，仅少数官方开放匿名工坊的游戏例外）。",
+                            self.modItem.compatBadgeText.length ? self.modItem.compatBadgeText : @"兼容性评估",
+                            self.modItem.compatReason,
+                            self.targetGame.displayName,
+                            self.modItem.steamPublishedFileId];
+    } else {
+        compatLabel.text = [NSString stringWithFormat:@"%@：%@\n🎯 目标游戏：%@（已内置自动解压 ZIP / RAR / 7Z）",
+                            self.modItem.compatBadgeText.length ? self.modItem.compatBadgeText : @"兼容性评估",
+                            self.modItem.compatReason,
+                            self.targetGame.displayName];
+    }
     [compatCard addSubview:compatLabel];
 
     UILabel *summaryLabel = [UILabel new];
@@ -187,6 +200,30 @@
 
     LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
     __weak typeof(self) weakSelf = self;
+
+    if (self.modItem.source == LCMHWorkshopSourceSteamWorkshop) {
+        self.loadingFiles = NO;
+        LCMHNexusModFile *f = [LCMHNexusModFile new];
+        f.fileId = (NSInteger)(self.modItem.steamPublishedFileId & 0x7FFFFFFFFFFFFFFFULL);
+        f.name = self.modItem.name.length ? self.modItem.name : [NSString stringWithFormat:@"Workshop #%llu", self.modItem.steamPublishedFileId];
+        f.uri = [NSString stringWithFormat:@"steam_ws_%llu", self.modItem.steamPublishedFileId];
+        f.version = [NSString stringWithFormat:@"ID #%llu", self.modItem.steamPublishedFileId];
+        f.category = @"MAIN";
+        f.sizeInBytes = self.modItem.fileSizeBytes;
+        f.directDownloadUrl = self.modItem.directDownloadUrl;
+        LCMHSteamAccountInfo *acc = [[LCMHSteamWorkshopClient sharedClient] currentAccount];
+        f.fileCompatLevel = self.modItem.compatLevel;
+        if (self.modItem.directDownloadUrl.length > 0) {
+            f.fileCompatNote = @"Steam 官方旧版 UGC 直链 · 点击下载自动导入";
+        } else if (acc) {
+            f.fileCompatNote = [NSString stringWithFormat:@"✅ 已登录 Steam：%@ · 点击校验正版权限并下载", acc.accountName];
+        } else {
+            f.fileCompatNote = @"⚠️ 未登录 Steam · 需对应正版游戏账号才能下载（点击登录/下载）";
+        }
+        self.files = @[f];
+        [self.tableView reloadData];
+        return;
+    }
 
     if (self.modItem.source == LCMHWorkshopSourceThunderstore) {
         self.loadingFiles = NO;
@@ -301,6 +338,12 @@
 }
 
 - (void)startDownloadForFile:(LCMHNexusModFile *)file {
+    // 0. Steam Workshop (Official Valve Steam3 + SteamPipe Protocol with Legitimate Ownership Check)
+    if (self.modItem.source == LCMHWorkshopSourceSteamWorkshop) {
+        [self startSteamWorkshopDownloadFlowForFile:file];
+        return;
+    }
+
     // 1. Direct CDN URL (GameBanana, Thunderstore, GitHub Releases, Modrinth -> Motrix multi-stream engine!)
     if (file.directDownloadUrl.length > 0) {
         NSURL *dl = [NSURL URLWithString:file.directDownloadUrl];
@@ -340,6 +383,98 @@
                         expectedFileName:file.uri.length ? file.uri : file.name
                              fileVersion:file.version];
     }
+}
+
+- (void)startSteamWorkshopDownloadFlowForFile:(LCMHNexusModFile *)file {
+    // Legacy Steam UGC direct file_url -> download straight via multi-stream engine
+    if (self.modItem.directDownloadUrl.length > 0) {
+        NSURL *dl = [NSURL URLWithString:self.modItem.directDownloadUrl];
+        if (dl) {
+            [self downloadDirectlyFromURL:dl file:file];
+            return;
+        }
+    }
+
+    if ([[LCMHSteamWorkshopClient sharedClient] isLoggedIn]) {
+        [self executeSteamPipeDownloadAllowAnonymous:NO version:file.version];
+        return;
+    }
+
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"🛡️ Steam 创意工坊正版账号校验"
+                                                                message:@"Steam 创意工坊下载走 Valve 官方 SteamPipe 协议，必须校验正版游戏所有权。\n\n⚠️ 若没有拥有该正版游戏的 Steam 账号，Steam 服务器将拒绝下发解密密钥，无法下载（仅极少数由发行商官方开放匿名工坊的游戏例外）。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"🔑 登录我的 Steam 正版账号（推荐）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf presentSteamLoginAndResumeVersion:file.version];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"尝试官方公开匿名通道（仅限开放游戏）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf executeSteamPipeDownloadAllowAnonymous:YES version:file.version];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)presentSteamLoginAndResumeVersion:(nullable NSString *)version {
+    LCMHSteamAuthVC *authVC = [LCMHSteamAuthVC new];
+    __weak typeof(self) weakSelf = self;
+    authVC.onAuthStateChanged = ^(LCMHSteamAccountInfo *account) {
+        [weakSelf loadModFiles];
+        if (account) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [weakSelf executeSteamPipeDownloadAllowAnonymous:NO version:version];
+            });
+        }
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:authVC];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)executeSteamPipeDownloadAllowAnonymous:(BOOL)allowAnon version:(nullable NSString *)version {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"正在从 Steam 创意工坊下载…"
+                                                                message:@"正在连接 Valve 官方 SteamPipe 服务器…"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消下载" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        [weakSelf.activeSteamDownload cancel];
+        weakSelf.activeSteamDownload = nil;
+        weakSelf.progressAlert = nil;
+    }]];
+    self.progressAlert = ac;
+    [self presentViewController:ac animated:YES completion:^{
+        weakSelf.activeSteamDownload = [[LCMHSteamWorkshopClient sharedClient] downloadWorkshopItem:weakSelf.modItem
+                                                                             allowAnonymousFallback:allowAnon
+                                                                                           progress:^(NSString *statusText, double fraction) {
+            if (!weakSelf.progressAlert) return;
+            int pct = (int)llround(MAX(0.0, MIN(1.0, fraction)) * 100.0);
+            weakSelf.progressAlert.title = [NSString stringWithFormat:@"Steam 创意工坊下载中 (%d%%)", pct];
+            weakSelf.progressAlert.message = statusText;
+        } completion:^(NSURL *extractedDirOrFileURL, NSError *error) {
+            weakSelf.activeSteamDownload = nil;
+            if (!weakSelf) return;
+            [weakSelf dismissProgressAlertWithCompletion:^{
+                if (error || !extractedDirOrFileURL) {
+                    if (error.code == LCMHSteamErrorCancelled) return;
+                    if (error.code == LCMHSteamErrorNoGameLicense || error.code == LCMHSteamErrorNotLoggedIn || error.code == LCMHSteamErrorAuthFailed) {
+                        UIAlertController *errAc = [UIAlertController alertControllerWithTitle:@"❌ 无法从 Steam 创意工坊下载"
+                                                                                       message:error.localizedDescription
+                                                                                preferredStyle:UIAlertControllerStyleAlert];
+                        [errAc addAction:[UIAlertAction actionWithTitle:@"🔑 登录 / 切换正版 Steam 账号" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                            [weakSelf presentSteamLoginAndResumeVersion:version];
+                        }]];
+                        [errAc addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+                        [weakSelf presentViewController:errAc animated:YES completion:nil];
+                        return;
+                    }
+                    [weakSelf showAlertTitle:@"Steam 工坊下载失败" message:error.localizedDescription ?: @"网络或协议异常，请稍后重试。"];
+                    return;
+                }
+                [weakSelf showProgressAlertTitle:@"下载解密完成，正在自动导入游戏…" message:weakSelf.modItem.name completion:^{
+                    [weakSelf installDownloadedLocalFile:extractedDirOrFileURL version:version];
+                }];
+            }];
+        }];
+    }];
 }
 
 - (void)downloadDirectlyFromURL:(NSURL *)url file:(LCMHNexusModFile *)file {
@@ -540,6 +675,7 @@
     self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
     if (self.source == LCMHWorkshopSourceGameBanana) self.title = @"绑定香蕉网游戏（全站搜）";
     else if (self.source == LCMHWorkshopSourceThunderstore) self.title = @"绑定 Thunderstore 专区";
+    else if (self.source == LCMHWorkshopSourceSteamWorkshop) self.title = @"绑定 Steam 创意工坊游戏";
     else self.title = @"绑定 N 网游戏（全站搜）";
 
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"取消"
@@ -549,7 +685,9 @@
 
     self.searchBar = [UISearchBar new];
     self.searchBar.translatesAutoresizingMaskIntoConstraints = NO;
-    self.searchBar.placeholder = @"输入英文游戏名，如 Monster Hunter / Hollow / RimWorld…";
+    self.searchBar.placeholder = (self.source == LCMHWorkshopSourceSteamWorkshop)
+        ? @"搜中文/英文游戏名或直接输 Steam AppID（如 294100）…"
+        : @"输入英文游戏名，如 Monster Hunter / Hollow / RimWorld…";
     self.searchBar.delegate = self;
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
     self.searchBar.text = self.initialQuery;
@@ -579,7 +717,30 @@
 
 - (void)populateRecommendedGames {
     NSMutableArray<LCMHNexusGameItem *> *arr = [NSMutableArray array];
-    if (self.source == LCMHWorkshopSourceThunderstore) {
+    if (self.source == LCMHWorkshopSourceSteamWorkshop) {
+        NSArray<NSDictionary *> *swPresets = @[
+            @{@"id": @294100,  @"n": @"边缘世界 RimWorld（海量工坊 Mod）"},
+            @{@"id": @2868840, @"n": @"杀戮尖塔 2 Slay the Spire 2"},
+            @{@"id": @262060,  @"n": @"暗黑地牢 Darkest Dungeon"},
+            @{@"id": @239140,  @"n": @"消逝的光芒 Dying Light"},
+            @{@"id": @646570,  @"n": @"杀戮尖塔 Slay the Spire"},
+            @{@"id": @292030,  @"n": @"巫师 3 The Witcher 3 (REDkit)"},
+            @{@"id": @105600,  @"n": @"泰拉瑞亚 Terraria"},
+            @{@"id": @322330,  @"n": @"饥荒联机版 Don't Starve Together"},
+            @{@"id": @108600,  @"n": @"僵尸毁灭工程 Project Zomboid"},
+            @{@"id": @457140,  @"n": @"缺氧 Oxygen Not Included"},
+            @{@"id": @289070,  @"n": @"文明 6 Civilization VI"},
+            @{@"id": @281990,  @"n": @"群星 Stellaris"},
+        ];
+        for (NSDictionary *p in swPresets) {
+            LCMHNexusGameItem *g = [LCMHNexusGameItem new];
+            g.source = LCMHWorkshopSourceSteamWorkshop;
+            g.gameId = [p[@"id"] integerValue];
+            g.domainName = [NSString stringWithFormat:@"%ld", (long)g.gameId];
+            g.name = p[@"n"];
+            [arr addObject:g];
+        }
+    } else if (self.source == LCMHWorkshopSourceThunderstore) {
         NSArray<NSDictionary *> *tsPresets = @[
             @{@"d": @"riskofrain2",       @"n": @"Risk of Rain 2",        @"m": @8200},
             @{@"d": @"valheim",           @"n": @"Valheim",               @"m": @15000},
@@ -658,7 +819,13 @@
     self.searching = YES;
     [self.tableView reloadData];
     __weak typeof(self) weakSelf = self;
-    if (self.source == LCMHWorkshopSourceThunderstore) {
+    if (self.source == LCMHWorkshopSourceSteamWorkshop) {
+        [[LCMHSteamWorkshopClient sharedClient] searchSteamGamesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
+            weakSelf.searching = NO;
+            if (games) weakSelf.results = games;
+            [weakSelf.tableView reloadData];
+        }];
+    } else if (self.source == LCMHWorkshopSourceThunderstore) {
         [[LCMHNexusClient sharedClient] searchThunderstoreCommunitiesWithKeyword:keyword completion:^(NSArray<LCMHNexusGameItem *> *games, NSError *error) {
             weakSelf.searching = NO;
             if (games) weakSelf.results = games;
@@ -712,7 +879,9 @@
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     cell.textLabel.text = g.name;
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    if (g.source == LCMHWorkshopSourceGameBanana) {
+    if (g.source == LCMHWorkshopSourceSteamWorkshop) {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"Steam AppID: %ld（下载需对应正版 Steam 账号）", (long)g.gameId];
+    } else if (g.source == LCMHWorkshopSourceGameBanana) {
         cell.detailTextLabel.text = [NSString stringWithFormat:@"GameBanana ID: %ld（免登录多线程直链）", (long)g.gameId];
     } else if (g.source == LCMHWorkshopSourceThunderstore) {
         cell.detailTextLabel.text = [NSString stringWithFormat:@"Thunderstore: %@ · 约 %ld 个 Mod（免登录直链）", g.domainName, (long)g.modCount];

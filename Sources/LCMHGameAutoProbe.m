@@ -34,6 +34,7 @@
     if (self) {
         _adapter = -1;
         _kpkaVersion = -1;
+        _hasSteamWorkshop = -1;
     }
     return self;
 }
@@ -848,6 +849,9 @@ NSArray<LCMHRemoteGameProfile *> *LCMHParseRemoteProfilesJSONData(NSData *jsonDa
         p.nexusGameId = [d[@"nexusGameId"] respondsToSelector:@selector(integerValue)] ? [d[@"nexusGameId"] integerValue] : 0;
         p.gameBananaGameId = [d[@"gameBananaGameId"] respondsToSelector:@selector(integerValue)] ? [d[@"gameBananaGameId"] integerValue] : 0;
         p.gameBananaGameName = LCMHProfStr(d[@"gameBananaGameName"]);
+        p.steamAppId = [d[@"steamAppId"] respondsToSelector:@selector(integerValue)] ? [d[@"steamAppId"] integerValue] : 0;
+        p.steamGameName = LCMHProfStr(d[@"steamGameName"]);
+        p.hasSteamWorkshop = (d[@"hasSteamWorkshop"] != nil && [d[@"hasSteamWorkshop"] respondsToSelector:@selector(boolValue)]) ? ([d[@"hasSteamWorkshop"] boolValue] ? 1 : 0) : -1;
         p.engineBadge = LCMHProfStr(d[@"engineBadge"]);
         if ([d[@"kpkaVersion"] respondsToSelector:@selector(integerValue)]) {
             NSInteger kv = [d[@"kpkaVersion"] integerValue];

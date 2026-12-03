@@ -142,7 +142,13 @@ didFinishDownloadingToURL:(NSURL *)location {
                            gameId:(NSInteger)gameId
                            source:(LCMHWorkshopSource)source {
     NSString *d = (gameDomain ?: @"").lowercaseString;
-    if (source == LCMHWorkshopSourceGameBanana) {
+    if (source == LCMHWorkshopSourceSteamWorkshop) {
+        // Verified Steam AppIDs for managed C# / .NET JIT games:
+        // 294100 = RimWorld, 2868840 = Slay the Spire 2, 646570 = Slay the Spire, 413150 = Stardew Valley, 367520 = Hollow Knight
+        if (gameId == 294100 || gameId == 2868840 || gameId == 646570 || gameId == 413150 || gameId == 367520) {
+            return YES;
+        }
+    } else if (source == LCMHWorkshopSourceGameBanana) {
         // 6129 = Stardew Valley, 6136 = Hollow Knight
         if (gameId == 6129 || gameId == 6136 ||
             [d isEqualToString:@"6129"] || [d isEqualToString:@"6136"]) {

@@ -40,12 +40,15 @@ xcrun --sdk iphoneos clang \
   -Wno-unused-parameter \
   -Wno-deprecated-declarations \
   -DLCMH_USE_LIBARCHIVE=1 \
+  -DLCMH_USE_ZSTD=1 \
   -DLCMH_BUILD_COMMIT="@\"${COMMIT}\"" \
   -I"$IOS_PREFIX/include" \
   -framework Foundation \
+  -framework Security \
   -framework UIKit \
   -framework QuartzCore \
   -framework CoreGraphics \
+  -framework CoreImage \
   -framework UniformTypeIdentifiers \
   -framework WebKit \
   Sources/LCMHCommon.m \
@@ -58,12 +61,15 @@ xcrun --sdk iphoneos clang \
   Sources/LCMHDownloader.m \
   Sources/LCMHDownloadSheetVC.m \
   Sources/LCMHNexusClient.m \
+  Sources/LCMHSteamWorkshopClient.m \
+  Sources/LCMHSteamAuthVC.m \
   Sources/LCMHNexusWebDownloadVC.m \
   Sources/LCMHNexusModDetailVC.m \
   Sources/LCMHHubViewController.m \
   Sources/LCMHEntry.m \
   "$IOS_PREFIX/lib/libarchive.a" \
   "$IOS_PREFIX/lib/liblzma.a" \
+  "$IOS_PREFIX/lib/libzstd.a" \
   -lz \
   -install_name @rpath/LCModHub.dylib \
   -o "$OUTPUT"

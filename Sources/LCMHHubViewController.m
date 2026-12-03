@@ -10,6 +10,8 @@
 #import "LCMHNexusModDetailVC.h"
 #import "LCMHNexusWebDownloadVC.h"
 #import "LCMHEventQuestUnlocker.h"
+#import "LCMHSteamWorkshopClient.h"
+#import "LCMHSteamAuthVC.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #pragma mark - Workshop Mod Card Cell (3-Tier Compatibility Badge)
@@ -107,6 +109,8 @@
         self.metaLabel.text = [NSString stringWithFormat:@"🐙 ⭐ %ld · 🍴 %ld", (long)mod.endorsements, (long)mod.downloads];
     } else if (mod.source == LCMHWorkshopSourceModrinth) {
         self.metaLabel.text = [NSString stringWithFormat:@"🧩 ❤️ %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
+    } else if (mod.source == LCMHWorkshopSourceSteamWorkshop) {
+        self.metaLabel.text = [NSString stringWithFormat:@"🎮 ⭐ %ld · 📥 %ld", (long)mod.endorsements, (long)mod.downloads];
     } else {
         self.metaLabel.text = [NSString stringWithFormat:@"👍 %ld · ⬇️ %ld", (long)mod.endorsements, (long)mod.downloads];
     }
@@ -380,11 +384,16 @@
 @property (nonatomic, strong) UIView *installedContainer;
 @property (nonatomic, strong) UITableView *installedTable;
 
-// Tab 1: Multi-Site Workshop (NexusMods | GameBanana | Open Direct APIs | All Web Portals)
+// Tab 1: Multi-Site Workshop (NexusMods | GameBanana | Steam Workshop | Open Direct APIs | All Web Portals)
 @property (nonatomic, strong) UIView *workshopContainer;
 @property (nonatomic, strong) UISegmentedControl *siteSourceControl;
 @property (nonatomic, assign) LCMHWorkshopSource openDirectSubSource; // GitHub / Thunderstore / Modrinth
 @property (nonatomic, strong) UIButton *siteGameButton;
+@property (nonatomic, strong) UIView *steamNoticeBar;
+@property (nonatomic, strong) UILabel *steamNoticeLabel;
+@property (nonatomic, strong) UIButton *steamAccountButton;
+@property (nonatomic, strong) NSLayoutConstraint *steamNoticeHeightConstraint;
+@property (nonatomic, strong) NSLayoutConstraint *steamNoticeTopConstraint;
 @property (nonatomic, strong) UISearchBar *workshopSearchBar;
 @property (nonatomic, strong) UISegmentedControl *sortControl;
 @property (nonatomic, strong) UIButton *compatFilterButton;
@@ -562,9 +571,10 @@
     self.workshopContainer.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.workshopContainer];
 
-    self.siteSourceControl = [[UISegmentedControl alloc] initWithItems:@[@"N网", @"香蕉网", @"开源直下", @"全网站点"]];
+    self.siteSourceControl = [[UISegmentedControl alloc] initWithItems:@[@"N网", @"香蕉网", @"Steam工坊", @"开源直下", @"全网站点"]];
     self.siteSourceControl.translatesAutoresizingMaskIntoConstraints = NO;
     self.siteSourceControl.selectedSegmentIndex = 0;
+    [self.siteSourceControl setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
     [self.siteSourceControl addTarget:self action:@selector(siteSourceChanged) forControlEvents:UIControlEventValueChanged];
     [self.workshopContainer addSubview:self.siteSourceControl];
 
@@ -577,6 +587,30 @@
     self.siteGameButton.contentEdgeInsets = UIEdgeInsetsMake(6, 10, 6, 10);
     [self.siteGameButton addTarget:self action:@selector(pickSiteGameTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.workshopContainer addSubview:self.siteGameButton];
+
+    self.steamNoticeBar = [UIView new];
+    self.steamNoticeBar.translatesAutoresizingMaskIntoConstraints = NO;
+    self.steamNoticeBar.layer.cornerRadius = 10;
+    self.steamNoticeBar.layer.borderWidth = 0.7;
+    self.steamNoticeBar.clipsToBounds = YES;
+    self.steamNoticeBar.hidden = YES;
+    [self.workshopContainer addSubview:self.steamNoticeBar];
+
+    self.steamNoticeLabel = [UILabel new];
+    self.steamNoticeLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.steamNoticeLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+    self.steamNoticeLabel.numberOfLines = 2;
+    [self.steamNoticeBar addSubview:self.steamNoticeLabel];
+
+    self.steamAccountButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.steamAccountButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.steamAccountButton.titleLabel.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightBold];
+    self.steamAccountButton.backgroundColor = UIColor.systemBlueColor;
+    self.steamAccountButton.tintColor = UIColor.whiteColor;
+    self.steamAccountButton.layer.cornerRadius = 8;
+    self.steamAccountButton.contentEdgeInsets = UIEdgeInsetsMake(5, 10, 5, 10);
+    [self.steamAccountButton addTarget:self action:@selector(openSteamAuthTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.steamNoticeBar addSubview:self.steamAccountButton];
 
     self.workshopSearchBar = [UISearchBar new];
     self.workshopSearchBar.translatesAutoresizingMaskIntoConstraints = NO;
@@ -648,7 +682,20 @@
         [self.siteGameButton.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
         [self.siteGameButton.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
 
-        [self.workshopSearchBar.topAnchor constraintEqualToAnchor:self.siteGameButton.bottomAnchor constant:2],
+        (self.steamNoticeTopConstraint = [self.steamNoticeBar.topAnchor constraintEqualToAnchor:self.siteGameButton.bottomAnchor constant:0]),
+        [self.steamNoticeBar.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:14],
+        [self.steamNoticeBar.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-14],
+        (self.steamNoticeHeightConstraint = [self.steamNoticeBar.heightAnchor constraintEqualToConstant:0]),
+
+        [self.steamNoticeLabel.leadingAnchor constraintEqualToAnchor:self.steamNoticeBar.leadingAnchor constant:10],
+        [self.steamNoticeLabel.centerYAnchor constraintEqualToAnchor:self.steamNoticeBar.centerYAnchor],
+        [self.steamNoticeLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.steamAccountButton.leadingAnchor constant:-8],
+
+        [self.steamAccountButton.trailingAnchor constraintEqualToAnchor:self.steamNoticeBar.trailingAnchor constant:-8],
+        [self.steamAccountButton.centerYAnchor constraintEqualToAnchor:self.steamNoticeBar.centerYAnchor],
+        [self.steamAccountButton.widthAnchor constraintGreaterThanOrEqualToConstant:72],
+
+        [self.workshopSearchBar.topAnchor constraintEqualToAnchor:self.steamNoticeBar.bottomAnchor constant:2],
         [self.workshopSearchBar.leadingAnchor constraintEqualToAnchor:self.workshopContainer.leadingAnchor constant:8],
         [self.workshopSearchBar.trailingAnchor constraintEqualToAnchor:self.workshopContainer.trailingAnchor constant:-8],
 
@@ -723,6 +770,7 @@
 
 - (void)onSettingsChanged:(NSNotification *)note {
     [self refreshInstalledMods];
+    [self updateSteamNoticeBar];
     [self.settingsTable reloadData];
     if (self.tabControl.selectedSegmentIndex == 1) {
         [self refreshWorkshopForCurrentGameIfNeeded:YES];
@@ -740,18 +788,61 @@
     NSInteger seg = self.siteSourceControl.selectedSegmentIndex;
     if (seg == 0) return LCMHWorkshopSourceNexus;
     if (seg == 1) return LCMHWorkshopSourceGameBanana;
-    if (seg == 2) return self.openDirectSubSource;
+    if (seg == 2) return LCMHWorkshopSourceSteamWorkshop;
+    if (seg == 3) return self.openDirectSubSource;
     return LCMHWorkshopSourceWebPortals;
 }
 
+- (void)updateSteamNoticeBar {
+    BOOL isSteam = ([self currentSiteSource] == LCMHWorkshopSourceSteamWorkshop);
+    self.steamNoticeBar.hidden = !isSteam;
+    self.steamNoticeTopConstraint.constant = isSteam ? 6.0 : 0.0;
+    self.steamNoticeHeightConstraint.constant = isSteam ? 42.0 : 0.0;
+    if (!isSteam) return;
+
+    LCMHSteamAccountInfo *acc = [[LCMHSteamWorkshopClient sharedClient] currentAccount];
+    if (acc) {
+        self.steamNoticeBar.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.12];
+        self.steamNoticeBar.layer.borderColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.35].CGColor;
+        self.steamNoticeLabel.textColor = UIColor.systemGreenColor;
+        self.steamNoticeLabel.text = [NSString stringWithFormat:@"✅ 已登录 Steam：%@ · 仅已购正版游戏可下载", acc.accountName];
+        [self.steamAccountButton setTitle:@"切换/退出" forState:UIControlStateNormal];
+        self.steamAccountButton.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.85];
+    } else {
+        self.steamNoticeBar.backgroundColor = [UIColor.systemOrangeColor colorWithAlphaComponent:0.13];
+        self.steamNoticeBar.layer.borderColor = [UIColor.systemOrangeColor colorWithAlphaComponent:0.4].CGColor;
+        self.steamNoticeLabel.textColor = UIColor.systemOrangeColor;
+        self.steamNoticeLabel.text = @"⚠️ 未登录 Steam · 无对应正版游戏账号将无法下载";
+        [self.steamAccountButton setTitle:@"登录 Steam" forState:UIControlStateNormal];
+        self.steamAccountButton.backgroundColor = UIColor.systemBlueColor;
+    }
+}
+
+- (void)openSteamAuthTapped {
+    LCMHSteamAuthVC *vc = [LCMHSteamAuthVC new];
+    __weak typeof(self) weakSelf = self;
+    vc.onAuthStateChanged = ^(LCMHSteamAccountInfo *account) {
+        [weakSelf updateSteamNoticeBar];
+        [weakSelf.settingsTable reloadData];
+    };
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)siteSourceChanged {
-    BOOL isPortals = ([self currentSiteSource] == LCMHWorkshopSourceWebPortals);
+    LCMHWorkshopSource src = [self currentSiteSource];
+    BOOL isPortals = (src == LCMHWorkshopSourceWebPortals);
     self.portalsTable.hidden = !isPortals;
     self.siteGameButton.hidden = isPortals;
     self.workshopSearchBar.hidden = isPortals;
     self.sortControl.hidden = isPortals;
     self.compatFilterButton.hidden = isPortals;
     self.workshopCollection.hidden = isPortals;
+    self.workshopSearchBar.placeholder = (src == LCMHWorkshopSourceSteamWorkshop)
+        ? @"搜索 Steam 工坊（或粘贴工坊 ID / 链接）"
+        : @"搜索 Mod（英文关键词，如 armor / hd / skin）";
+    [self updateSteamNoticeBar];
     if (isPortals) {
         self.workshopStatusLabel.hidden = YES;
         [self.portalsTable reloadData];
@@ -828,6 +919,20 @@
             [self.siteGameButton setTitle:@"⚡ Thunderstore：点击选专区或切 GitHub / Modrinth ▾"
                                  forState:UIControlStateNormal];
         }
+    } else if (src == LCMHWorkshopSourceSteamWorkshop) {
+        NSInteger appId = [mgr effectiveSteamAppIdForGame:self.selectedGame];
+        NSString *sName = [mgr effectiveSteamGameNameForGame:self.selectedGame];
+        BOOL hasWS = [mgr effectiveHasSteamWorkshopForGame:self.selectedGame];
+        if (hasWS && appId > 0) {
+            [self.siteGameButton setTitle:[NSString stringWithFormat:@"🎮 Steam 工坊：%@ (AppID %ld) · 切换/全站搜", sName.length ? sName : @"已绑定", (long)appId]
+                                 forState:UIControlStateNormal];
+        } else if (appId > 0) {
+            [self.siteGameButton setTitle:[NSString stringWithFormat:@"🎮 %@ (AppID %ld · 暂无工坊) · 点击手动指定", sName.length ? sName : self.selectedGame.displayName, (long)appId]
+                                 forState:UIControlStateNormal];
+        } else {
+            [self.siteGameButton setTitle:@"🎮 未绑定 Steam 创意工坊 · 点击搜游戏或输 AppID"
+                                 forState:UIControlStateNormal];
+        }
     } else if (src == LCMHWorkshopSourceModrinth) {
         [self.siteGameButton setTitle:@"🧩 Modrinth（免登录直链）· 点击切 GitHub / Thunderstore ▾"
                              forState:UIControlStateNormal];
@@ -847,12 +952,31 @@
 - (void)refreshWorkshopForCurrentGameIfNeeded:(BOOL)force {
     if ([self currentSiteSource] == LCMHWorkshopSourceWebPortals) return;
     [self updateSiteGameBanner];
+    [self updateSteamNoticeBar];
     if (!self.selectedGame) return;
 
     LCMHModManager *mgr = [LCMHModManager sharedManager];
     LCMHWorkshopSource src = [self currentSiteSource];
     NSString *key = nil;
-    if (src == LCMHWorkshopSourceGameBanana) {
+    if (src == LCMHWorkshopSourceSteamWorkshop) {
+        BOOL hasWS = [mgr effectiveHasSteamWorkshopForGame:self.selectedGame];
+        NSInteger appId = [mgr effectiveSteamAppIdForGame:self.selectedGame];
+        if (!hasWS || appId <= 0) {
+            [self.allWorkshopMods removeAllObjects];
+            self.displayedWorkshopMods = @[];
+            self.loadedWorkshopKey = nil;
+            self.workshopStatusLabel.hidden = NO;
+            self.workshopStatusLabel.text = [NSString stringWithFormat:
+                @"「%@」当前在 Steam 上暂无开放的创意工坊（或尚未绑定 AppID）。\n\n"
+                @"• 若该游戏有 Steam 创意工坊，请点上方按钮全站搜游戏名或输入 AppID；\n"
+                @"• 无 Steam 工坊的游戏请切到「N网」/「香蕉网」/「开源直下」。\n\n"
+                @"⚠️ 注：Steam 创意工坊下载需登录拥有对应正版游戏的 Steam 账号，没有对应正版账号无法下载。",
+                self.selectedGame.displayName];
+            [self.workshopCollection reloadData];
+            return;
+        }
+        key = [NSString stringWithFormat:@"sw_%ld", (long)appId];
+    } else if (src == LCMHWorkshopSourceGameBanana) {
         NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
         if (gbId <= 0) {
             [self.allWorkshopMods removeAllObjects];
@@ -921,6 +1045,7 @@
     if (isFirstPage) {
         self.workshopStatusLabel.hidden = NO;
         if (src == LCMHWorkshopSourceGameBanana) self.workshopStatusLabel.text = @"正在连接 GameBanana 香蕉网…";
+        else if (src == LCMHWorkshopSourceSteamWorkshop) self.workshopStatusLabel.text = @"正在连接 Steam 创意工坊并分析 iOS 兼容性…";
         else if (src == LCMHWorkshopSourceThunderstore) self.workshopStatusLabel.text = @"正在加载 Thunderstore 公开目录（首次稍慢，后续秒开）…";
         else if (src == LCMHWorkshopSourceGitHub) self.workshopStatusLabel.text = @"正在检索 GitHub Releases 开源 Mod…";
         else if (src == LCMHWorkshopSourceModrinth) self.workshopStatusLabel.text = @"正在连接 Modrinth 公开直链库…";
@@ -928,7 +1053,38 @@
     }
 
     __weak typeof(self) weakSelf = self;
-    if (src == LCMHWorkshopSourceGameBanana) {
+    if (src == LCMHWorkshopSourceSteamWorkshop) {
+        NSInteger appId = [mgr effectiveSteamAppIdForGame:self.selectedGame];
+        NSInteger page = isFirstPage ? 1 : (self.gbCurrentPage + 1);
+        [[LCMHSteamWorkshopClient sharedClient] fetchWorkshopModsForAppId:appId
+                                                                  keyword:kw
+                                                                 sortMode:sort
+                                                            targetAdapter:ad
+                                                                     page:page
+                                                               completion:^(NSArray<LCMHNexusModItem *> *mods, BOOL hasMore, BOOL workshopUnavailable, NSError *error) {
+            weakSelf.workshopLoading = NO;
+            [weakSelf.workshopCollection.refreshControl endRefreshing];
+            if (error) {
+                if (weakSelf.allWorkshopMods.count == 0) {
+                    weakSelf.workshopStatusLabel.hidden = NO;
+                    weakSelf.workshopStatusLabel.text = [NSString stringWithFormat:@"连接 Steam 创意工坊失败：\n%@\n\n请检查网络后下拉重试", error.localizedDescription];
+                }
+                return;
+            }
+            weakSelf.gbCurrentPage = page;
+            weakSelf.gbHasMore = hasMore;
+            if (mods.count > 0) [weakSelf.allWorkshopMods addObjectsFromArray:mods];
+            if (weakSelf.allWorkshopMods.count == 0) {
+                weakSelf.workshopStatusLabel.hidden = NO;
+                weakSelf.workshopStatusLabel.text = workshopUnavailable
+                    ? [NSString stringWithFormat:@"该游戏（Steam AppID %ld）在 Steam 上未开放创意工坊。\n可切换「N网」/「香蕉网」或点上方按钮更换其他 AppID。", (long)appId]
+                    : @"未找到符合条件的 Steam 创意工坊 Mod，可尝试换个关键词或直接粘贴工坊 ID。";
+            } else {
+                weakSelf.workshopStatusLabel.hidden = YES;
+            }
+            [weakSelf applyWorkshopFilterAndReload];
+        }];
+    } else if (src == LCMHWorkshopSourceGameBanana) {
         NSInteger gbId = [mgr effectiveGameBananaIdForGame:self.selectedGame];
         NSInteger page = isFirstPage ? 1 : (self.gbCurrentPage + 1);
         [[LCMHNexusClient sharedClient] fetchGameBananaModsForGameId:gbId
@@ -1087,7 +1243,10 @@
     __weak typeof(self) weakSelf = self;
     vc.onGameSelected = ^(LCMHNexusGameItem *gameItem) {
         LCMHGameOverrideConfig *ov = [[LCMHModManager sharedManager] overrideConfigForGameKey:weakSelf.selectedGame.gameKey];
-        if (gameItem.source == LCMHWorkshopSourceGameBanana) {
+        if (gameItem.source == LCMHWorkshopSourceSteamWorkshop) {
+            ov.steamAppId = gameItem.gameId;
+            ov.steamGameName = gameItem.name;
+        } else if (gameItem.source == LCMHWorkshopSourceGameBanana) {
             ov.gameBananaGameId = gameItem.gameId;
             ov.gameBananaGameName = gameItem.name;
         } else if (gameItem.source == LCMHWorkshopSourceThunderstore) {
@@ -1135,6 +1294,10 @@
         [self presentViewController:ac animated:YES completion:nil];
         return;
     }
+    if (src == LCMHWorkshopSourceSteamWorkshop) {
+        [self presentGamePickerForSource:LCMHWorkshopSourceSteamWorkshop];
+        return;
+    }
     [self presentGamePickerForSource:(src == LCMHWorkshopSourceGameBanana) ? LCMHWorkshopSourceGameBanana : LCMHWorkshopSourceNexus];
 }
 
@@ -1164,10 +1327,17 @@
     LCMHModManager *mgr = [LCMHModManager sharedManager];
     NSString *nxDom = self.selectedGame ? [mgr effectiveNexusDomainForGame:self.selectedGame] : nil;
     NSInteger gbId = self.selectedGame ? [mgr effectiveGameBananaIdForGame:self.selectedGame] : 0;
+    NSInteger steamId = self.selectedGame ? [mgr effectiveSteamAppIdForGame:self.selectedGame] : 0;
+    BOOL hasSteamWS = self.selectedGame ? [mgr effectiveHasSteamWorkshopForGame:self.selectedGame] : NO;
     NSString *gName = self.selectedGame ? ([mgr effectiveNexusGameNameForGame:self.selectedGame] ?: self.selectedGame.displayName) : @"Mod";
     NSString *encName = [gName stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
 
     return @[
+        @{
+            @"title": @"🎮 Steam 创意工坊网页版（需正版账号）",
+            @"sub": (hasSteamWS && steamId > 0) ? [NSString stringWithFormat:@"直达 AppID %ld 创意工坊 · 下载请用原生「Steam工坊」分栏登录正版号", (long)steamId] : @"浏览 Steam 社区创意工坊（下载需对应正版 Steam 账号）",
+            @"url": (hasSteamWS && steamId > 0) ? [NSString stringWithFormat:@"https://steamcommunity.com/app/%ld/workshop/", (long)steamId] : @"https://steamcommunity.com/workshop/"
+        },
         @{
             @"title": @"🌐 NexusMods (N网) 完整网页版",
             @"sub": nxDom.length ? [NSString stringWithFormat:@"直达 %@ 专区 · 点 Slow Download 自动转多线程下载", nxDom] : @"浏览全球最大 PC/移植 Mod 站",
@@ -1423,9 +1593,9 @@
         }
         return MAX(1, (NSInteger)self.installedMods.count);
     }
-    if (section == 0) return 5;
+    if (section == 0) return 6;
     if (section == 1) return 3;
-    if (section == 2) return 3;
+    if (section == 2) return 4;
     return 5;
 }
 
@@ -1670,6 +1840,12 @@
             c.detailTextLabel.text = gid > 0 ? [NSString stringWithFormat:@"ID %ld", (long)gid] : @"未绑定";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else if (indexPath.row == 2) {
+            c.textLabel.text = @"绑定 Steam 创意工坊 AppID";
+            NSInteger sid = self.selectedGame ? [mgr effectiveSteamAppIdForGame:self.selectedGame] : 0;
+            BOOL hasWS = self.selectedGame ? [mgr effectiveHasSteamWorkshopForGame:self.selectedGame] : NO;
+            c.detailTextLabel.text = (hasWS && sid > 0) ? [NSString stringWithFormat:@"AppID %ld", (long)sid] : (sid > 0 ? @"无工坊(可改)" : @"未绑定");
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 3) {
             c.textLabel.text = @"Mod 适配引擎";
             LCMHModAdapterType ad = self.selectedGame ? [mgr effectiveAdapterForGame:self.selectedGame] : LCMHModAdapterGenericFolder;
             c.detailTextLabel.text = (ad == LCMHModAdapterMHRise) ? @"MHRise" :
@@ -1678,7 +1854,7 @@
                                      (ad == LCMHModAdapterSwitchOverlay) ? @"Switch覆盖" :
                                      (ad == LCMHModAdapterModSubfolder) ? @"独立子目录" : @"通用目录";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        } else if (indexPath.row == 3) {
+        } else if (indexPath.row == 4) {
             c.textLabel.text = @"自定义游戏内目标目录";
             c.detailTextLabel.text = self.selectedGame ? [NSString stringWithFormat:@"Documents/%@", [mgr effectiveModSubdirForGame:self.selectedGame]] : @"-";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -1722,9 +1898,14 @@
             c.textLabel.text = @"NexusMods 个人 API Key（选填）";
             c.detailTextLabel.text = mgr.nexusApiKey.length >= 16 ? @"已配置 (直链)" : @"留空（网页抓直链加速）";
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        } else if (indexPath.row == 2) {
+            c.textLabel.text = @"🎮 Steam 正版账号（创意工坊下载）";
+            LCMHSteamAccountInfo *acc = [[LCMHSteamWorkshopClient sharedClient] currentAccount];
+            c.detailTextLabel.text = acc ? [NSString stringWithFormat:@"✅ %@", acc.accountName] : @"未登录（无正版无法下）";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         } else {
             c.textLabel.text = @"内置万能解压引擎状态";
-            c.detailTextLabel.text = [LCMHZipArchive supportsUniversalFormats] ? @"✅ ZIP / RAR4&5 / 7Z / TAR" : @"仅 ZIP";
+            c.detailTextLabel.text = [LCMHZipArchive supportsUniversalFormats] ? @"✅ ZIP / RAR4&5 / 7Z / ZSTD" : @"仅 ZIP";
             c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
         return c;
@@ -1824,15 +2005,17 @@
     if (indexPath.section == 0) {
         if (indexPath.row == 0) { [self presentGamePickerForSource:LCMHWorkshopSourceNexus]; }
         else if (indexPath.row == 1) { [self presentGamePickerForSource:LCMHWorkshopSourceGameBanana]; }
-        else if (indexPath.row == 2) [self pickAdapterOverride];
-        else if (indexPath.row == 3) [self editCustomSubdir];
-        else if (indexPath.row == 4) [self presentHealthCheckAndRepair];
+        else if (indexPath.row == 2) { [self presentGamePickerForSource:LCMHWorkshopSourceSteamWorkshop]; }
+        else if (indexPath.row == 3) [self pickAdapterOverride];
+        else if (indexPath.row == 4) [self editCustomSubdir];
+        else if (indexPath.row == 5) [self presentHealthCheckAndRepair];
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) [self pickMHRisePatchSlot];
         else if (indexPath.row == 1) [self pickKPKAVersionOverride];
     } else if (indexPath.section == 2) {
         if (indexPath.row == 0) [self pickDownloaderConcurrency];
         else if (indexPath.row == 1) [self editNexusApiKey];
+        else if (indexPath.row == 2) [self openSteamAuthTapped];
     } else if (indexPath.section == 3) {
         if (indexPath.row == 0) {
             __weak typeof(self) weakSelf = self;
@@ -2107,7 +2290,7 @@
 
     if (indexPath.item >= (NSInteger)self.displayedWorkshopMods.count - 4 && !self.workshopLoading) {
         LCMHWorkshopSource src = [self currentSiteSource];
-        BOOL canLoadMore = (src == LCMHWorkshopSourceGameBanana || src == LCMHWorkshopSourceGitHub)
+        BOOL canLoadMore = (src == LCMHWorkshopSourceGameBanana || src == LCMHWorkshopSourceGitHub || src == LCMHWorkshopSourceSteamWorkshop)
             ? self.gbHasMore
             : ((NSInteger)self.allWorkshopMods.count < self.workshopTotalCount);
         if (canLoadMore) [self fetchWorkshopNextPageReset:NO];
