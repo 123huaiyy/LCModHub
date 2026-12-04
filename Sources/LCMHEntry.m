@@ -37,6 +37,7 @@
     [nc addObserver:self selector:@selector(scheduleAttach) name:UIWindowDidBecomeVisibleNotification object:nil];
     [nc addObserver:self selector:@selector(purgeCachesNow) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [nc addObserver:self selector:@selector(purgeCachesNow) name:LCMHPrepareForGameLaunchNotification object:nil];
+    [nc addObserver:self selector:@selector(scheduleAttach) name:@"LCUltimateBuiltInModHubDidChange" object:nil];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self ensureMounted];
@@ -201,7 +202,10 @@
         self.lastAppliedWindowSize = win.bounds.size;
     }
     BOOL guestActive = [LCMHHostBridge isMultitaskGuestVisibleInWindow:win];
-    BOOL shouldHide = guestActive || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    BOOL builtInDisabled = ([ud objectForKey:@"LCUltimateBuiltInModHubEnabled"] != nil &&
+                            ![ud boolForKey:@"LCUltimateBuiltInModHubEnabled"]);
+    BOOL shouldHide = builtInDisabled || guestActive || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
     self.pillView.hidden = shouldHide;
     if (!shouldHide) {
         [win bringSubviewToFront:self.pillView];
