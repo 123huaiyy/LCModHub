@@ -22,6 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *stagedFolderName;
 @property (nonatomic, copy) NSArray<NSString *> *deployedRelativePaths;
 @property (nonatomic, copy, nullable) NSString *mhguDeployedFolderName; // Active name in Documents/data/mods/
+@property (nonatomic, copy, nullable) NSString *externalSource;         // e.g. @"in_game" if adopted from game's own mod dir
+@property (nonatomic, copy, nullable) NSString *externalFolderName;     // Top-level folder name inside targetRoot for external mods
+@property (nonatomic, copy) NSArray<NSString *> *smapiUniqueIds;        // SMAPI manifest UniqueIDs for Stardew mods_control.json sync
 - (NSDictionary *)toDictionary;
 + (nullable instancetype)fromDictionary:(NSDictionary *)dict;
 @end
@@ -137,6 +140,12 @@ NS_ASSUME_NONNULL_BEGIN
 /// rebuilds collision-free KPKA patch, and ensures Documents/env.txt overlay mounting.
 - (void)repairAndReprobeGame:(LCMHGameEntry *)game
                   completion:(void (^)(BOOL success, NSString * _Nullable summary))completion;
+
+/// Scans the game's live mod directory to adopt mods installed externally (e.g. via Stardew's built-in
+/// Nexus Workshop or StS2's built-in Steam Workshop), syncs Stardew mods_control.json enable/disable
+/// states, migrates legacy Stardew Documents/Mods -> Documents/mods, and refreshes Documents/.lcmodhub_bridge.json.
+- (void)syncExternalModsForGame:(LCMHGameEntry *)game
+                     completion:(nullable void (^)(NSUInteger adoptedCount, NSUInteger updatedCount))completion;
 
 @end
 

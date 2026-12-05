@@ -1875,9 +1875,168 @@ static void TestSteamWorkshopEngine(NSURL *tmpDir) {
     printf("  [PASS] Steam Workshop Engine (JWT, RSA PKCS#1, AES-256, VSZa Zstd / VZ LZMA / PK ZIP, Encrypted Manifest, EMsgMulti, HTML/JSON & AppID Map)\n");
 }
 
+static void TestStardewAndMultiGameBidirectionalSync(NSURL *tmpDir) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    LCMHModManager *mgr = [LCMHModManager sharedManager];
+    NSError *err = nil;
+
+    // 1. Stardew Valley classification: MUST be lowercase "mods" + ModSubfolder + Nexus 1303!
+    LCMHGameEntry *sv = [LCMHGameEntry new];
+    sv.gameKey = [NSString stringWithFormat:@"test_sv_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    sv.bundleURL = [tmpDir URLByAppendingPathComponent:@"StardewValley.app" isDirectory:YES];
+    sv.folderName = @"StardewValley.app";
+    sv.bundleId = @"cv.o.stardew.v1615";
+    sv.displayName = @"星露谷物语";
+    sv.documentsURL = [tmpDir URLByAppendingPathComponent:@"sv_docs" isDirectory:YES];
+    [fm createDirectoryAtURL:sv.documentsURL withIntermediateDirectories:YES attributes:nil error:nil];
+    [LCMHHostBridge classifyGameEntry:sv infoPlist:@{@"CFBundleExecutable": @"StardewValley"}];
+    assert(sv.defaultAdapter == LCMHModAdapterModSubfolder);
+    assert([sv.defaultModSubdir isEqualToString:@"mods"]);
+    assert([sv.defaultNexusDomain isEqualToString:@"stardewvalley"]);
+    assert(sv.defaultNexusGameId == 1303);
+    assert(sv.defaultGameBananaGameId == 6129);
+    assert(sv.defaultSteamAppId == 413150 && sv.defaultHasSteamWorkshop == NO);
+
+    // 2. Other newly adapted games classification check
+    LCMHGameEntry *mhrA15 = [LCMHGameEntry new];
+    mhrA15.bundleURL = tmpDir; mhrA15.folderName = @"DmIOS.app"; mhrA15.bundleId = @"org.nxnative.mhr.a15test"; mhrA15.displayName = @"MHR A15";
+    [LCMHHostBridge classifyGameEntry:mhrA15 infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(mhrA15.defaultAdapter == LCMHModAdapterMHRise && [mhrA15.defaultNexusDomain isEqualToString:@"monsterhunterrise"]);
+
+    LCMHGameEntry *bayo3 = [LCMHGameEntry new];
+    bayo3.bundleURL = tmpDir; bayo3.folderName = @"DmIOS.app"; bayo3.bundleId = @"org.nxnative.01004a4010fea000"; bayo3.displayName = @"猎天使魔女3";
+    [LCMHHostBridge classifyGameEntry:bayo3 infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert(bayo3.defaultAdapter == LCMHModAdapterSwitchOverlay && [bayo3.defaultModSubdir isEqualToString:@"mods/romfs"] && bayo3.defaultGameBananaGameId == 17202);
+
+    LCMHGameEntry *ryza2 = [LCMHGameEntry new];
+    ryza2.bundleURL = tmpDir; ryza2.folderName = @"DmIOS.app"; ryza2.bundleId = @"org.nxnative.test"; ryza2.displayName = @"莱莎2 DX";
+    [LCMHHostBridge classifyGameEntry:ryza2 infoPlist:@{@"CFBundleExecutable": @"DmIOS"}];
+    assert([ryza2.defaultNexusDomain isEqualToString:@"atelierryza2"]);
+
+    LCMHGameEntry *brotato = [LCMHGameEntry new];
+    brotato.bundleURL = tmpDir; brotato.folderName = @"Brotato.app"; brotato.bundleId = @"com.test.brotato"; brotato.displayName = @"土豆兄弟";
+    [LCMHHostBridge classifyGameEntry:brotato infoPlist:@{@"CFBundleExecutable": @"Brotato"}];
+    assert(brotato.defaultAdapter == LCMHModAdapterModSubfolder && brotato.defaultSteamAppId == 1942280 && brotato.defaultHasSteamWorkshop == YES);
+
+    LCMHGameEntry *oni = [LCMHGameEntry new];
+    oni.bundleURL = tmpDir; oni.folderName = @"ONI.app"; oni.bundleId = @"com.test.oni-ios"; oni.displayName = @"缺氧";
+    [LCMHHostBridge classifyGameEntry:oni infoPlist:@{@"CFBundleExecutable": @"ONI"}];
+    assert(oni.defaultAdapter == LCMHModAdapterModSubfolder && oni.defaultSteamAppId == 457140 && oni.defaultHasSteamWorkshop == YES);
+
+    LCMHGameEntry *isaac = [LCMHGameEntry new];
+    isaac.bundleURL = tmpDir; isaac.folderName = @"Isaac.app"; isaac.bundleId = @"com.test.isaac"; isaac.displayName = @"以撒的结合";
+    [LCMHHostBridge classifyGameEntry:isaac infoPlist:@{@"CFBundleExecutable": @"Isaac"}];
+    assert(isaac.defaultAdapter == LCMHModAdapterModSubfolder && isaac.defaultSteamAppId == 250900 && isaac.defaultHasSteamWorkshop == YES);
+
+    LCMHGameEntry *et = [LCMHGameEntry new];
+    et.bundleURL = tmpDir; et.folderName = @"Eternum.app"; et.bundleId = @"com.caribdis.eternum"; et.displayName = @"Eternum";
+    [LCMHHostBridge classifyGameEntry:et infoPlist:@{@"CFBundleExecutable": @"Eternum"}];
+    assert(et.defaultAdapter == LCMHModAdapterGenericFolder && [et.defaultModSubdir isEqualToString:@"game"]);
+
+    // 3. Stardew Valley Unicode folder preservation + JSONC manifest + UpdateKeys + mods_control.json + .lcmodhub_bridge.json
+    NSString *manifestJsonC = @"{\n  // Cute valley CP mod\n  \"Name\": \"Cute Valley\",\n  \"Author\": \"Junimo\",\n  \"Version\": \"1.2.3\",\n  \"UniqueID\": \"Junimo.CuteValley\",\n  \"UpdateKeys\": [\"Nexus:1915\"],\n}\n";
+    NSDictionary *svEntries = @{
+        @"【美化】[CP] 粉嫩山谷/manifest.json": [manifestJsonC dataUsingEncoding:NSUTF8StringEncoding],
+        @"【美化】[CP] 粉嫩山谷/content.json": [@"{\"Format\":\"2.0.0\"}" dataUsingEncoding:NSUTF8StringEncoding],
+    };
+    NSURL *svZip = [tmpDir URLByAppendingPathComponent:@"cute_valley_cn.zip"];
+    assert([LCMHZipArchive createZipAtURL:svZip fromEntries:svEntries error:&err]);
+
+    __block BOOL done = NO;
+    __block LCMHModRecord *svRec = nil;
+    __block NSError *impErr = nil;
+    [mgr importModFromURL:svZip intoGame:sv displayName:@"粉嫩山谷" author:nil version:nil nexusDomain:nil nexusModId:0 progress:nil completion:^(LCMHModRecord *r, NSError *e) {
+        svRec = r; impErr = e; done = YES;
+    }];
+    SpinUntilDone(&done, 15.0);
+    assert(svRec != nil && impErr == nil && svRec.enabled);
+    assert(svRec.nexusModId == 1915 && [svRec.nexusDomain isEqualToString:@"stardewvalley"]);
+    assert(svRec.smapiUniqueIds.count == 1 && [svRec.smapiUniqueIds[0] isEqualToString:@"Junimo.CuteValley"]);
+    NSURL *svDeployedManifest = [sv.documentsURL URLByAppendingPathComponent:@"mods/【美化】[CP] 粉嫩山谷/manifest.json"];
+    assert([fm fileExistsAtPath:svDeployedManifest.path]);
+
+    // Verify .lcmodhub_bridge.json written for Stardew built-in Workshop
+    NSDictionary *bridgeJson = LCMHReadJSONFile([sv.documentsURL URLByAppendingPathComponent:@".lcmodhub_bridge.json"]);
+    assert(bridgeJson != nil && [bridgeJson[@"modSubdir"] isEqualToString:@"mods"]);
+    assert([bridgeJson[@"mods"] isKindOfClass:NSArray.class] && [(NSArray *)bridgeJson[@"mods"] count] == 1);
+
+    // Toggle OFF in LCModHub -> writes Junimo.CuteValley into Documents/mods_control.json while preserving folder on disk!
+    done = NO;
+    [mgr setMod:svRec enabled:NO forGame:sv completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert([fm fileExistsAtPath:svDeployedManifest.path]);
+    NSDictionary *ctrlAfterOff = LCMHReadJSONFile([sv.documentsURL URLByAppendingPathComponent:@"mods_control.json"]);
+    NSArray *disIds = ctrlAfterOff[@"disabledModIds"];
+    assert([disIds isKindOfClass:NSArray.class] && [disIds containsObject:@"Junimo.CuteValley"]);
+
+    // Simulate Stardew in-game N网 installing Automate + re-enabling Junimo.CuteValley inside Stardew!
+    NSURL *extDir = [sv.documentsURL URLByAppendingPathComponent:@"mods/Automate" isDirectory:YES];
+    [fm createDirectoryAtURL:extDir withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"{\"Name\":\"Automate\",\"Author\":\"Pathoschild\",\"Version\":\"2.2.0\",\"UniqueID\":\"Pathoschild.Automate\",\"UpdateKeys\":[\"Nexus:1063\"]}"
+        writeToURL:[extDir URLByAppendingPathComponent:@"manifest.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    LCMHWriteJSONFile(@{
+        @"schemaVersion": @1,
+        @"folders": @{
+            @"Automate": @{@"nexusModId": @1063, @"name": @"Automate", @"author": @"Pathoschild", @"version": @"2.2.0", @"previewImageUrl": @"https://example.com/automate.jpg"}
+        }
+    }, [sv.documentsURL URLByAppendingPathComponent:@".sv_installed_meta.json"], nil);
+    LCMHWriteJSONFile(@{@"autoCompatEnabled": @YES, @"autoRepairShaders": @YES, @"disabledModIds": @[], @"quarantined": @{}},
+                      [sv.documentsURL URLByAppendingPathComponent:@"mods_control.json"], nil);
+
+    __block NSUInteger adopted = 0, updated = 0;
+    done = NO;
+    [mgr syncExternalModsForGame:sv completion:^(NSUInteger a, NSUInteger u) { adopted = a; updated = u; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(adopted == 1 && updated >= 1);
+
+    NSArray<LCMHModRecord *> *svMods = [mgr modsForGameKey:sv.gameKey];
+    assert(svMods.count == 2);
+    LCMHModRecord *autoRec = nil;
+    for (LCMHModRecord *r in svMods) {
+        if ([r.modId isEqualToString:svRec.modId]) assert(r.enabled == YES); // Re-enabled via in-game mods_control.json!
+        if ([r.externalFolderName isEqualToString:@"Automate"]) autoRec = r;
+    }
+    assert(autoRec != nil && autoRec.nexusModId == 1063 && [autoRec.externalSource isEqualToString:@"in_game"]);
+    assert([autoRec.smapiUniqueIds containsObject:@"Pathoschild.Automate"]);
+
+    // Delete both mods and verify clean removal
+    done = NO; [mgr deleteMod:svRec forGame:sv completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+    done = NO; [mgr deleteMod:autoRec forGame:sv completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:extDir.path]);
+    assert([mgr modsForGameKey:sv.gameKey].count == 0);
+
+    // 4. Non-Stardew external sync + lossless disable/re-enable (Slay the Spire 2 built-in Steam Workshop mod)
+    LCMHGameEntry *stsSync = [LCMHGameEntry new];
+    stsSync.gameKey = [NSString stringWithFormat:@"test_stssync_%@", [NSUUID.UUID.UUIDString substringToIndex:6]];
+    stsSync.displayName = @"杀戮尖塔2";
+    stsSync.defaultAdapter = LCMHModAdapterModSubfolder;
+    stsSync.defaultModSubdir = @"mods";
+    stsSync.documentsURL = [tmpDir URLByAppendingPathComponent:@"sts_sync_docs" isDirectory:YES];
+    NSURL *stsExtMod = [stsSync.documentsURL URLByAppendingPathComponent:@"mods/SpireRelicPack" isDirectory:YES];
+    [fm createDirectoryAtURL:stsExtMod withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"{\"name\":\"Spire Relic Pack\",\"author\":\"SpireDev\",\"version\":\"1.0\"}"
+        writeToURL:[stsExtMod URLByAppendingPathComponent:@"mod_manifest.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+    done = NO; adopted = 0;
+    [mgr syncExternalModsForGame:stsSync completion:^(NSUInteger a, NSUInteger u) { adopted = a; done = YES; }];
+    SpinUntilDone(&done, 10.0);
+    assert(adopted == 1);
+    LCMHModRecord *stsExtRec = [mgr modsForGameKey:stsSync.gameKey].firstObject;
+    assert(stsExtRec != nil && [stsExtRec.name isEqualToString:@"Spire Relic Pack"]);
+
+    // Lossless disable (copies to staging before removing from live mods/) then re-enable restores file!
+    done = NO; [mgr setMod:stsExtRec enabled:NO forGame:stsSync completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+    assert(![fm fileExistsAtPath:stsExtMod.path]);
+    done = NO; [mgr setMod:stsExtRec enabled:YES forGame:stsSync completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+    assert([fm fileExistsAtPath:[stsExtMod URLByAppendingPathComponent:@"mod_manifest.json"].path]);
+    done = NO; [mgr deleteMod:stsExtRec forGame:stsSync completion:^(BOOL ok, NSString *m) { assert(ok); done = YES; }]; SpinUntilDone(&done, 10.0);
+
+    printf("  [PASS] Stardew Valley & Multi-Game Bidirectional Sync (Unicode folders, JSONC UpdateKeys, mods_control.json, .lcmodhub_bridge.json, StS2 lossless toggle)\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.5.0 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.6.0 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -1893,6 +2052,7 @@ int main(int argc, const char * argv[]) {
         TestPRAGMATAAndNonSwitchPipelines(tmpDir);
         TestAutoProbeAndSelfHeal(tmpDir);
         TestSteamWorkshopEngine(tmpDir);
+        TestStardewAndMultiGameBidirectionalSync(tmpDir);
         TestTex28Roundtrip("BC7_128x64", 128, 64, 0x62, 4, 4, 16, 1, 5);
         TestTex28Roundtrip("BC1_100x60_OddBlockRow", 100, 60, 0x47, 4, 4, 8, 1, 4);
         TestTex28Roundtrip("BC5_64x64_Cubemap", 64, 64, 0x53, 4, 4, 16, 6, 3);
@@ -1902,7 +2062,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.5.0 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.6.0 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

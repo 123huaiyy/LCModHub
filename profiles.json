@@ -1,7 +1,21 @@
 {
   "schema": 1,
-  "updated": "2026-12-03",
+  "updated": "2026-12-06",
   "profiles": [
+    {
+      "match": "cv.o.stardew",
+      "adapter": "mod_subfolder",
+      "modSubdir": "mods",
+      "nexusDomain": "stardewvalley",
+      "nexusGameName": "Stardew Valley",
+      "nexusGameId": 1303,
+      "gameBananaGameId": 6129,
+      "gameBananaGameName": "Stardew Valley",
+      "steamAppId": 413150,
+      "steamGameName": "Stardew Valley",
+      "hasSteamWorkshop": false,
+      "engineBadge": "星露谷物语 (SVMono/SMAPI) · 双向同步/独立子目录"
+    },
     {
       "match": "0400c76024710000",
       "adapter": "re_nsw2",
@@ -30,6 +44,53 @@
       "kpkaVersion": 0,
       "minBasePatch": 1,
       "engineBadge": "MHRise · PC自动转Switch"
+    },
+    {
+      "match": "01004a4010fea000",
+      "adapter": "switch_overlay",
+      "modSubdir": "mods/romfs",
+      "nexusDomain": "bayonetta3",
+      "nexusGameName": "Bayonetta 3",
+      "gameBananaGameId": 17202,
+      "gameBananaGameName": "Bayonetta 3",
+      "hasSteamWorkshop": false,
+      "engineBadge": "猎天使魔女 3 · RomFS 覆盖"
+    },
+    {
+      "match": "brotato",
+      "adapter": "mod_subfolder",
+      "modSubdir": "mods",
+      "nexusDomain": "brotato",
+      "nexusGameName": "Brotato",
+      "nexusGameId": 5144,
+      "steamAppId": 1942280,
+      "steamGameName": "Brotato",
+      "hasSteamWorkshop": true,
+      "engineBadge": "土豆兄弟 · Steam工坊/独立子目录"
+    },
+    {
+      "match": "oxygennotincluded",
+      "adapter": "mod_subfolder",
+      "modSubdir": "mods",
+      "nexusDomain": "oxygennotincluded",
+      "nexusGameName": "Oxygen Not Included",
+      "nexusGameId": 2665,
+      "steamAppId": 457140,
+      "steamGameName": "Oxygen Not Included",
+      "hasSteamWorkshop": true,
+      "engineBadge": "缺氧 · Steam工坊/独立子目录"
+    },
+    {
+      "match": "bindingofisaac",
+      "adapter": "mod_subfolder",
+      "modSubdir": "mods",
+      "nexusDomain": "thebindingofisaacrebirth",
+      "nexusGameName": "The Binding of Isaac: Rebirth",
+      "nexusGameId": 1314,
+      "steamAppId": 250900,
+      "steamGameName": "The Binding of Isaac: Rebirth",
+      "hasSteamWorkshop": true,
+      "engineBadge": "以撒的结合 · Steam工坊/独立子目录"
     },
     {
       "match": "residentevil",

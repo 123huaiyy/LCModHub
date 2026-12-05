@@ -36,6 +36,7 @@ FOUNDATION_EXPORT BOOL LCMHIsSafeRelativePath(NSString *path);
 FOUNDATION_EXPORT NSString * _Nullable LCMHNormalizeSafeRelativePath(NSString *rawPath);
 FOUNDATION_EXPORT NSString *LCMHCanonicalExistingPath(NSURL *url);
 FOUNDATION_EXPORT NSString *LCMHSanitizeIdentifier(NSString *raw);
+FOUNDATION_EXPORT NSString *LCMHSanitizeModFolderName(NSString *raw);
 FOUNDATION_EXPORT NSString *LCMHFormatBytes(uint64_t bytes);
 FOUNDATION_EXPORT LCMHArchiveFormat LCMHDetectArchiveFormatAtURL(NSURL *fileURL);
 

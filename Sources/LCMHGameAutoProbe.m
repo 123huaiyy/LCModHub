@@ -501,20 +501,31 @@ static void LCMHSniffNonSwitchModFolder(LCMHGameEntry *game, LCMHGameProbeResult
         @"game/Mods",
         @"data/game/mods",
         @"DarkestDungeon/mods",
+        @"RimWorld/Mods",
         @"RimWorld/mods",
-        @"Mods",
         @"mods",
+        @"Mods",
     ];
+    NSString *firstExisting = nil;
     for (NSString *cand in knownCandidates) {
         BOOL isDir = NO;
         NSURL *u = [docs URLByAppendingPathComponent:cand isDirectory:YES];
         if ([fm fileExistsAtPath:u.path isDirectory:&isDir] && isDir) {
-            result.hasSniffedModDir = YES;
-            result.sniffedModSubdir = cand;
-            // BepInEx/Mods/game/Mods/data/game/mods/DarkestDungeon/mods/RimWorld/mods all use per-mod subfolders
-            result.sniffedAdapter = LCMHModAdapterModSubfolder;
-            return;
+            if (!firstExisting) firstExisting = cand;
+            NSArray *children = [fm contentsOfDirectoryAtURL:u includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+            if (children.count > 0) {
+                result.hasSniffedModDir = YES;
+                result.sniffedModSubdir = cand;
+                result.sniffedAdapter = LCMHModAdapterModSubfolder;
+                return;
+            }
         }
+    }
+    if (firstExisting.length > 0) {
+        result.hasSniffedModDir = YES;
+        result.sniffedModSubdir = firstExisting;
+        result.sniffedAdapter = LCMHModAdapterModSubfolder;
+        return;
     }
 
     // Check 1 level down inside Documents/<GameDir>/(mods|Mods) (e.g. Madeira ports)

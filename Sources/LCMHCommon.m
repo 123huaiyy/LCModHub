@@ -8,7 +8,7 @@
 #define LCMH_BUILD_COMMIT @"dev"
 #endif
 
-NSString * const LCMHVersionString = @"1.5.1";
+NSString * const LCMHVersionString = @"1.6.0";
 NSString * const LCMHGitHubRepo = @"123huaiyy/LCModHub";
 NSNotificationName const LCMHModsDidChangeNotification = @"LCMHModsDidChangeNotification";
 NSNotificationName const LCMHSettingsDidChangeNotification = @"LCMHSettingsDidChangeNotification";
@@ -199,6 +199,32 @@ NSString *LCMHSanitizeIdentifier(NSString *raw) {
     if (out.length == 0) return @"item";
     if (out.length > 64) return [out substringToIndex:64];
     return out;
+}
+
+NSString *LCMHSanitizeModFolderName(NSString *raw) {
+    if (![raw isKindOfClass:NSString.class] || raw.length == 0) return @"Mod";
+    NSMutableString *out = [NSMutableString stringWithCapacity:raw.length];
+    NSCharacterSet *forbidden = [NSCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|"];
+    for (NSUInteger i = 0; i < raw.length; i++) {
+        unichar c = [raw characterAtIndex:i];
+        if (c < 0x20 || c == 0x7F || [forbidden characterIsMember:c]) {
+            [out appendString:@"_"];
+        } else {
+            [out appendFormat:@"%C", c];
+        }
+    }
+    NSString *trimmed = [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // Strip leading dots so SMAPI / Unix hidden-folder rules never silently disable the deployed mod.
+    while ([trimmed hasPrefix:@"."]) {
+        trimmed = [[trimmed substringFromIndex:1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    }
+    if (trimmed.length == 0 || [trimmed isEqualToString:@"."] || [trimmed isEqualToString:@".."]) {
+        return @"Mod";
+    }
+    if (trimmed.length > 96) {
+        return [trimmed substringToIndex:96];
+    }
+    return trimmed;
 }
 
 NSString *LCMHFormatBytes(uint64_t bytes) {

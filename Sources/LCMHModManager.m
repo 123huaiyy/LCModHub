@@ -2,6 +2,7 @@
 #import "LCMHCommon.h"
 #import "LCMHZipArchive.h"
 #import "LCMHREEngineConverter.h"
+#include <sys/stat.h>
 
 static NSString * const kLCMHCheatBlockStart = @"// === LCModHub Managed Cheats Start ===";
 static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats End ===";
@@ -13,6 +14,7 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     if (self) {
         _warnings = @[];
         _deployedRelativePaths = @[];
+        _smapiUniqueIds = @[];
         _summary = @"";
     }
     return self;
@@ -37,6 +39,9 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     d[@"stagedFolderName"] = self.stagedFolderName ?: @"";
     d[@"deployedRelativePaths"] = self.deployedRelativePaths ?: @[];
     if (self.mhguDeployedFolderName) d[@"mhguDeployedFolderName"] = self.mhguDeployedFolderName;
+    if (self.externalSource) d[@"externalSource"] = self.externalSource;
+    if (self.externalFolderName) d[@"externalFolderName"] = self.externalFolderName;
+    if (self.smapiUniqueIds.count > 0) d[@"smapiUniqueIds"] = self.smapiUniqueIds;
     return d;
 }
 
@@ -64,6 +69,9 @@ static NSString * const kLCMHCheatBlockEnd   = @"// === LCModHub Managed Cheats 
     r.stagedFolderName = [dict[@"stagedFolderName"] isKindOfClass:NSString.class] ? dict[@"stagedFolderName"] : modId;
     r.deployedRelativePaths = [dict[@"deployedRelativePaths"] isKindOfClass:NSArray.class] ? dict[@"deployedRelativePaths"] : @[];
     r.mhguDeployedFolderName = [dict[@"mhguDeployedFolderName"] isKindOfClass:NSString.class] ? dict[@"mhguDeployedFolderName"] : nil;
+    r.externalSource = [dict[@"externalSource"] isKindOfClass:NSString.class] ? dict[@"externalSource"] : nil;
+    r.externalFolderName = [dict[@"externalFolderName"] isKindOfClass:NSString.class] ? dict[@"externalFolderName"] : nil;
+    r.smapiUniqueIds = [dict[@"smapiUniqueIds"] isKindOfClass:NSArray.class] ? dict[@"smapiUniqueIds"] : @[];
     return r;
 }
 
@@ -563,10 +571,14 @@ static BOOL LCMHDirectoryHasFileCaseInsensitive(NSURL *dirURL, NSString *fileNam
 }
 
 static BOOL LCMHDirectoryIsCanonicalModRoot(NSURL *dirURL) {
-    // 1. Darkest Dungeon (project.xml), Slay the Spire 2 (mod_manifest.json), Stardew Valley (manifest.json)
+    // 1. Darkest Dungeon (project.xml), Slay the Spire 2 (mod_manifest.json),
+    //    Stardew Valley / Brotato (manifest.json), The Binding of Isaac (metadata.xml),
+    //    Oxygen Not Included (mod_info.yaml)
     if (LCMHDirectoryHasFileCaseInsensitive(dirURL, @"project.xml") ||
         LCMHDirectoryHasFileCaseInsensitive(dirURL, @"mod_manifest.json") ||
-        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"manifest.json")) {
+        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"manifest.json") ||
+        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"metadata.xml") ||
+        LCMHDirectoryHasFileCaseInsensitive(dirURL, @"mod_info.yaml")) {
         return YES;
     }
     // 2. RimWorld (About/About.xml)
@@ -584,6 +596,188 @@ static BOOL LCMHDirectoryIsCanonicalModRoot(NSURL *dirURL) {
         }
     }
     return NO;
+}
+
+#pragma mark - Manifest / Metadata Parsers (SMAPI / StS2 / RimWorld / DD / Isaac / ONI)
+
+static NSString *LCMHStripJSONC(NSString *raw) {
+    if (raw.length == 0) return @"";
+    NSString *src = raw;
+    if ([src hasPrefix:@"\uFEFF"]) src = [src substringFromIndex:1];
+
+    // 1. Strip // and /* */ comments while respecting quoted strings
+    NSMutableString *noComments = [NSMutableString stringWithCapacity:src.length];
+    BOOL inStr = NO;
+    BOOL esc = NO;
+    NSUInteger n = src.length;
+    for (NSUInteger i = 0; i < n; ) {
+        unichar c = [src characterAtIndex:i];
+        if (inStr) {
+            [noComments appendFormat:@"%C", c];
+            if (esc) esc = NO;
+            else if (c == '\\') esc = YES;
+            else if (c == '"') inStr = NO;
+            i++;
+        } else {
+            if (c == '"') {
+                inStr = YES;
+                [noComments appendFormat:@"%C", c];
+                i++;
+            } else if (c == '/' && i + 1 < n && [src characterAtIndex:i + 1] == '/') {
+                i += 2;
+                while (i < n && [src characterAtIndex:i] != '\n') i++;
+            } else if (c == '/' && i + 1 < n && [src characterAtIndex:i + 1] == '*') {
+                i += 2;
+                while (i + 1 < n && !([src characterAtIndex:i] == '*' && [src characterAtIndex:i + 1] == '/')) i++;
+                i = MIN(n, i + 2);
+            } else {
+                [noComments appendFormat:@"%C", c];
+                i++;
+            }
+        }
+    }
+
+    // 2. Strip trailing commas before } or ] (common in Stardew SMAPI manifest.json)
+    NSMutableString *out = [NSMutableString stringWithCapacity:noComments.length];
+    inStr = NO;
+    esc = NO;
+    NSUInteger m = noComments.length;
+    for (NSUInteger i = 0; i < m; i++) {
+        unichar c = [noComments characterAtIndex:i];
+        if (inStr) {
+            [out appendFormat:@"%C", c];
+            if (esc) esc = NO;
+            else if (c == '\\') esc = YES;
+            else if (c == '"') inStr = NO;
+        } else if (c == '"') {
+            inStr = YES;
+            [out appendFormat:@"%C", c];
+        } else if (c == ',') {
+            NSUInteger j = i + 1;
+            while (j < m) {
+                unichar w = [noComments characterAtIndex:j];
+                if (w == ' ' || w == '\t' || w == '\r' || w == '\n') j++;
+                else break;
+            }
+            if (j < m && ([noComments characterAtIndex:j] == '}' || [noComments characterAtIndex:j] == ']')) {
+                continue; // Drop trailing comma
+            }
+            [out appendFormat:@"%C", c];
+        } else {
+            [out appendFormat:@"%C", c];
+        }
+    }
+    return out;
+}
+
+static NSDictionary * _Nullable LCMHParseJSONCFile(NSURL *url) {
+    if (!url) return nil;
+    NSString *raw = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:nil];
+    if (raw.length == 0) return nil;
+    NSString *clean = LCMHStripJSONC(raw);
+    NSData *data = [clean dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length == 0) return nil;
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    return [obj isKindOfClass:NSDictionary.class] ? (NSDictionary *)obj : nil;
+}
+
+static NSInteger LCMHExtractNexusIdFromUpdateKeys(id updateKeysObj) {
+    if (![updateKeysObj isKindOfClass:NSArray.class]) return 0;
+    for (id item in (NSArray *)updateKeysObj) {
+        if (![item isKindOfClass:NSString.class]) continue;
+        NSString *s = [(NSString *)item stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSRange r = [s rangeOfString:@"nexus:" options:NSCaseInsensitiveSearch];
+        if (r.location == NSNotFound) continue;
+        NSString *tail = [[s substringFromIndex:NSMaxRange(r)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        NSUInteger end = 0;
+        while (end < tail.length) {
+            unichar ch = [tail characterAtIndex:end];
+            if (ch >= '0' && ch <= '9') end++;
+            else break;
+        }
+        if (end > 0) {
+            NSInteger val = [[tail substringToIndex:end] integerValue];
+            if (val > 0) return val;
+        }
+    }
+    return 0;
+}
+
+static NSString * _Nullable LCMHExtractXMLTagValue(NSString *xml, NSString *tagName) {
+    if (xml.length == 0 || tagName.length == 0) return nil;
+    NSString *pattern = [NSString stringWithFormat:@"<%@[^>]*>([^<]+)</%@>", tagName, tagName];
+    NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:pattern options:NSRegularExpressionCaseInsensitive error:nil];
+    NSTextCheckingResult *m = [rx firstMatchInString:xml options:0 range:NSMakeRange(0, xml.length)];
+    if (m && m.numberOfRanges > 1) {
+        NSString *val = [[xml substringWithRange:[m rangeAtIndex:1]] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (val.length > 0) return val;
+    }
+    return nil;
+}
+
+static NSString * _Nullable LCMHExtractYAMLField(NSString *yaml, NSString *fieldName) {
+    if (yaml.length == 0 || fieldName.length == 0) return nil;
+    NSString *prefix = [[fieldName lowercaseString] stringByAppendingString:@":"];
+    for (NSString *rawLine in [yaml componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSString *trim = [rawLine stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([trim.lowercaseString hasPrefix:prefix]) {
+            NSString *val = [[trim substringFromIndex:prefix.length] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            val = [val stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\"'"]];
+            if (val.length > 0) return val;
+        }
+    }
+    return nil;
+}
+
+static NSDictionary *LCMHCollectStardewManifestInfoInDirectory(NSURL *dirURL) {
+    NSMutableArray<NSString *> *uniqueIds = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenIds = [NSMutableSet set];
+    __block NSString *firstName = nil;
+    __block NSString *firstAuthor = nil;
+    __block NSString *firstVersion = nil;
+    __block NSInteger firstNexusId = 0;
+
+    if (!dirURL) return @{@"uniqueIds": @[]};
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:dirURL
+                                  includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                     options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                errorHandler:nil];
+    for (NSURL *u in en) {
+        NSString *nameLow = u.lastPathComponent.lowercaseString;
+        if ([nameLow isEqualToString:@"__macosx"] || [nameLow isEqualToString:@".svcompat_cache"] || [nameLow isEqualToString:@".svetc2_cache"]) {
+            [en skipDescendants];
+            continue;
+        }
+        if (![nameLow isEqualToString:@"manifest.json"]) continue;
+        NSDictionary *dict = LCMHParseJSONCFile(u);
+        if (!dict) continue;
+
+        NSString *uid = [dict[@"UniqueID"] isKindOfClass:NSString.class] ? dict[@"UniqueID"] : nil;
+        if (uid.length > 0 && ![seenIds containsObject:uid.lowercaseString]) {
+            [seenIds addObject:uid.lowercaseString];
+            [uniqueIds addObject:uid];
+        }
+        if (!firstName && [dict[@"Name"] isKindOfClass:NSString.class]) {
+            firstName = dict[@"Name"];
+        }
+        if (!firstAuthor && [dict[@"Author"] isKindOfClass:NSString.class]) {
+            firstAuthor = dict[@"Author"];
+        }
+        if (!firstVersion && [dict[@"Version"] isKindOfClass:NSString.class]) {
+            firstVersion = dict[@"Version"];
+        }
+        if (firstNexusId == 0) {
+            firstNexusId = LCMHExtractNexusIdFromUpdateKeys(dict[@"UpdateKeys"]);
+        }
+    }
+    NSMutableDictionary *res = [NSMutableDictionary dictionary];
+    res[@"uniqueIds"] = [uniqueIds copy];
+    if (firstName.length > 0) res[@"name"] = firstName;
+    if (firstAuthor.length > 0) res[@"author"] = firstAuthor;
+    if (firstVersion.length > 0) res[@"version"] = firstVersion;
+    if (firstNexusId > 0) res[@"nexusModId"] = @(firstNexusId);
+    return res;
 }
 
 static NSArray<NSURL *> *LCMHFindPerModRootsInDirectory(NSURL *extractedDir) {
@@ -1027,11 +1221,11 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     NSURL *cheatStagedDir = [staged URLByAppendingPathComponent:@"cheats" isDirectory:YES];
 
     // 1. Handle RomFS mod folder via MHGURecomp's native '_' prefix disable convention!
-    if ([fm fileExistsAtPath:modPayloadDir.path]) {
+    if ([fm fileExistsAtPath:modPayloadDir.path] || [fm fileExistsAtPath:activeURL.path] || [fm fileExistsAtPath:disabledURL.path]) {
         if (enabled) {
             if ([fm fileExistsAtPath:disabledURL.path] && ![fm fileExistsAtPath:activeURL.path]) {
                 [fm moveItemAtURL:disabledURL toURL:activeURL error:nil];
-            } else if (![fm fileExistsAtPath:activeURL.path]) {
+            } else if (![fm fileExistsAtPath:activeURL.path] && [fm fileExistsAtPath:modPayloadDir.path]) {
                 if (![fm copyItemAtURL:modPayloadDir toURL:activeURL error:error]) return NO;
             }
         } else {
@@ -1139,6 +1333,552 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
 
     record.deployedRelativePaths = [deployed copy];
     return YES;
+}
+
+#pragma mark - Bidirectional Game Bridge & External Mod Sync (Stardew / StS2 / RimWorld / DD / All Games)
+
+- (BOOL)isStardewGame:(LCMHGameEntry *)game {
+    if (!game) return NO;
+    NSString *dom = ([self effectiveNexusDomainForGame:game] ?: @"").lowercaseString;
+    if ([dom isEqualToString:@"stardewvalley"]) return YES;
+    NSString *bid = (game.bundleId ?: @"").lowercaseString;
+    NSString *disp = (game.displayName ?: @"").lowercaseString;
+    return [bid containsString:@"stardew"] || [disp containsString:@"stardew"] || [disp containsString:@"星露谷"];
+}
+
+- (NSArray<NSString *> *)deployedTopLevelFoldersForRecord:(LCMHModRecord *)record {
+    NSMutableArray<NSString *> *folders = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    if (record.externalFolderName.length > 0 && ![seen containsObject:record.externalFolderName.lowercaseString]) {
+        [seen addObject:record.externalFolderName.lowercaseString];
+        [folders addObject:record.externalFolderName];
+    }
+    if (record.mhguDeployedFolderName.length > 0 && ![seen containsObject:record.mhguDeployedFolderName.lowercaseString]) {
+        [seen addObject:record.mhguDeployedFolderName.lowercaseString];
+        [folders addObject:record.mhguDeployedFolderName];
+    }
+    for (NSString *rel in record.deployedRelativePaths) {
+        NSString *first = rel.pathComponents.firstObject;
+        if (first.length > 0 && ![first isEqualToString:@"/"] && ![seen containsObject:first.lowercaseString]) {
+            [seen addObject:first.lowercaseString];
+            [folders addObject:first];
+        }
+    }
+    return folders;
+}
+
+- (NSUInteger)migrateLegacyCapitalModsDirLockedForGame:(LCMHGameEntry *)game {
+    if (![self isStardewGame:game] || !game.documentsURL) return 0;
+    NSString *subdir = [self effectiveModSubdirForGame:game];
+    if (![subdir isEqualToString:@"mods"]) return 0;
+
+    NSURL *capURL = [game.documentsURL URLByAppendingPathComponent:@"Mods" isDirectory:YES];
+    NSURL *lowURL = [game.documentsURL URLByAppendingPathComponent:@"mods" isDirectory:YES];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtURL:lowURL withIntermediateDirectories:YES attributes:nil error:nil];
+
+    struct stat capSt, lowSt;
+    if (lstat(capURL.path.fileSystemRepresentation, &capSt) != 0) return 0;
+    // Skip symlinks (e.g. Mods -> mods created by SVMono bridge) and non-directories
+    if (!S_ISDIR(capSt.st_mode)) return 0;
+    if (stat(lowURL.path.fileSystemRepresentation, &lowSt) != 0) return 0;
+    // On case-insensitive filesystems (e.g. macOS host tests), Mods and mods share the same inode -> do nothing!
+    if (capSt.st_dev == lowSt.st_dev && capSt.st_ino == lowSt.st_ino) return 0;
+
+    NSArray<NSURL *> *items = [fm contentsOfDirectoryAtURL:capURL
+                                includingPropertiesForKeys:nil
+                                                   options:0
+                                                     error:nil];
+    NSUInteger moved = 0;
+    for (NSURL *item in items) {
+        NSString *name = item.lastPathComponent;
+        if ([name isEqualToString:@".DS_Store"]) {
+            [fm removeItemAtURL:item error:nil];
+            continue;
+        }
+        NSURL *dst = [lowURL URLByAppendingPathComponent:name];
+        if (![fm fileExistsAtPath:dst.path]) {
+            if ([fm moveItemAtURL:item toURL:dst error:nil]) {
+                moved++;
+            }
+        }
+    }
+    NSArray<NSURL *> *rem = [fm contentsOfDirectoryAtURL:capURL includingPropertiesForKeys:nil options:0 error:nil];
+    if (rem.count == 0) {
+        [fm removeItemAtURL:capURL error:nil];
+    }
+    if (moved > 0) {
+        LCMHLog(@"Migrated %lu legacy Stardew mod item(s) from Documents/Mods -> Documents/mods", (unsigned long)moved);
+    }
+    return moved;
+}
+
+- (NSSet<NSString *> *)readStardewDisabledModIdsLockedForGame:(LCMHGameEntry *)game {
+    if (!game.documentsURL) return [NSSet set];
+    NSURL *ctrlURL = [game.documentsURL URLByAppendingPathComponent:@"mods_control.json"];
+    NSDictionary *dict = LCMHReadJSONFile(ctrlURL);
+    NSArray *arr = [dict[@"disabledModIds"] isKindOfClass:NSArray.class] ? dict[@"disabledModIds"] : nil;
+    NSMutableSet<NSString *> *set = [NSMutableSet set];
+    for (id item in arr) {
+        if ([item isKindOfClass:NSString.class] && [(NSString *)item length] > 0) {
+            [set addObject:[(NSString *)item lowercaseString]];
+        }
+    }
+    return set;
+}
+
+- (BOOL)updateStardewControlFileLockedForGame:(LCMHGameEntry *)game
+                                    uniqueIds:(NSArray<NSString *> *)uniqueIds
+                                     disabled:(BOOL)disabled {
+    if (!game.documentsURL || uniqueIds.count == 0) return YES;
+    NSURL *ctrlURL = [game.documentsURL URLByAppendingPathComponent:@"mods_control.json"];
+    NSDictionary *existing = LCMHReadJSONFile(ctrlURL);
+    NSMutableDictionary *mut = existing ? [existing mutableCopy] : [NSMutableDictionary dictionary];
+    if (!mut[@"autoCompatEnabled"]) mut[@"autoCompatEnabled"] = @YES;
+    if (!mut[@"autoRepairShaders"]) mut[@"autoRepairShaders"] = @YES;
+    if (!mut[@"quarantined"]) mut[@"quarantined"] = @{};
+
+    NSMutableArray<NSString *> *list = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenLow = [NSMutableSet set];
+    if ([mut[@"disabledModIds"] isKindOfClass:NSArray.class]) {
+        for (id item in (NSArray *)mut[@"disabledModIds"]) {
+            if ([item isKindOfClass:NSString.class] && [(NSString *)item length] > 0) {
+                NSString *s = (NSString *)item;
+                if (![seenLow containsObject:s.lowercaseString]) {
+                    [seenLow addObject:s.lowercaseString];
+                    [list addObject:s];
+                }
+            }
+        }
+    }
+
+    NSMutableSet<NSString *> *targetLow = [NSMutableSet set];
+    for (NSString *uid in uniqueIds) {
+        if (uid.length > 0) [targetLow addObject:uid.lowercaseString];
+    }
+
+    if (disabled) {
+        for (NSString *uid in uniqueIds) {
+            if (uid.length > 0 && ![seenLow containsObject:uid.lowercaseString]) {
+                [seenLow addObject:uid.lowercaseString];
+                [list addObject:uid];
+            }
+        }
+    } else {
+        NSMutableArray<NSString *> *kept = [NSMutableArray arrayWithCapacity:list.count];
+        for (NSString *s in list) {
+            if (![targetLow containsObject:s.lowercaseString]) {
+                [kept addObject:s];
+            }
+        }
+        list = kept;
+    }
+
+    mut[@"disabledModIds"] = list;
+    return LCMHWriteJSONFile(mut, ctrlURL, nil);
+}
+
+- (void)removeFolderFromStardewInstalledMetaLocked:(NSString *)folderName forGame:(LCMHGameEntry *)game {
+    if (!game.documentsURL || folderName.length == 0) return;
+    NSURL *metaURL = [game.documentsURL URLByAppendingPathComponent:@".sv_installed_meta.json"];
+    NSDictionary *meta = LCMHReadJSONFile(metaURL);
+    NSDictionary *folders = [meta[@"folders"] isKindOfClass:NSDictionary.class] ? meta[@"folders"] : nil;
+    if (!folders) return;
+    NSMutableDictionary *mutFolders = [folders mutableCopy];
+    BOOL removed = NO;
+    for (NSString *k in [folders allKeys]) {
+        if ([k caseInsensitiveCompare:folderName] == NSOrderedSame) {
+            [mutFolders removeObjectForKey:k];
+            removed = YES;
+        }
+    }
+    if (removed) {
+        NSMutableDictionary *mutMeta = [meta mutableCopy];
+        mutMeta[@"folders"] = mutFolders;
+        LCMHWriteJSONFile(mutMeta, metaURL, nil);
+    }
+}
+
+- (void)writeBridgeManifestLockedForGame:(LCMHGameEntry *)game {
+    if (!game || !game.documentsURL) return;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:game.documentsURL.path]) return;
+
+    NSMutableArray<NSDictionary *> *modsOut = [NSMutableArray array];
+    for (LCMHModRecord *r in self.records) {
+        if (![r.gameKey isEqualToString:game.gameKey]) continue;
+        NSMutableDictionary *entry = [NSMutableDictionary dictionary];
+        entry[@"modId"] = r.modId ?: @"";
+        entry[@"name"] = r.name ?: @"Mod";
+        if (r.author.length > 0) entry[@"author"] = r.author;
+        if (r.version.length > 0) entry[@"version"] = r.version;
+        if (r.nexusDomain.length > 0) entry[@"nexusDomain"] = r.nexusDomain;
+        entry[@"nexusModId"] = @(r.nexusModId);
+        entry[@"enabled"] = @(r.enabled);
+        entry[@"externalSource"] = r.externalSource ?: @"";
+        entry[@"installedAt"] = @(r.installedAt);
+        entry[@"deployedFolders"] = [self deployedTopLevelFoldersForRecord:r];
+        if (r.smapiUniqueIds.count > 0) entry[@"smapiUniqueIds"] = r.smapiUniqueIds;
+        if (r.previewImageUrl.length > 0) entry[@"previewImageUrl"] = r.previewImageUrl;
+        entry[@"summary"] = r.summary ?: @"";
+        [modsOut addObject:entry];
+    }
+
+    NSMutableDictionary *bridge = [NSMutableDictionary dictionary];
+    bridge[@"schemaVersion"] = @1;
+    bridge[@"lcModHubVersion"] = LCMHVersionString;
+    bridge[@"updatedAt"] = @((int64_t)NSDate.date.timeIntervalSince1970);
+    bridge[@"gameKey"] = game.gameKey ?: @"";
+    bridge[@"modSubdir"] = [self effectiveModSubdirForGame:game] ?: @"mods";
+    NSString *dom = [self effectiveNexusDomainForGame:game];
+    if (dom.length > 0) bridge[@"nexusDomain"] = dom;
+    bridge[@"nexusGameId"] = @([self effectiveNexusGameIdForGame:game]);
+    bridge[@"downloaderMaxConnections"] = @(MAX((NSUInteger)1, MIN((NSUInteger)8, self.downloaderMaxConnections)));
+    bridge[@"mods"] = modsOut;
+
+    NSURL *bridgeURL = [game.documentsURL URLByAppendingPathComponent:@".lcmodhub_bridge.json"];
+    LCMHWriteJSONFile(bridge, bridgeURL, nil);
+}
+
+- (void)syncExternalModsLockedForGame:(LCMHGameEntry *)game
+                           adoptedOut:(nullable NSUInteger *)adoptedOut
+                           updatedOut:(nullable NSUInteger *)updatedOut {
+    if (adoptedOut) *adoptedOut = 0;
+    if (updatedOut) *updatedOut = 0;
+    if (!game || !game.documentsURL) return;
+
+    LCMHModAdapterType ad = [self effectiveAdapterForGame:game];
+    if (ad != LCMHModAdapterModSubfolder && ad != LCMHModAdapterMHGU) {
+        [self writeBridgeManifestLockedForGame:game];
+        return;
+    }
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL isStardew = [self isStardewGame:game];
+    BOOL dirty = NO;
+    NSUInteger adopted = 0;
+    NSUInteger updated = 0;
+
+    if (isStardew) {
+        if ([self migrateLegacyCapitalModsDirLockedForGame:game] > 0) {
+            dirty = YES;
+        }
+    }
+
+    NSURL *targetRoot = (ad == LCMHModAdapterMHGU)
+        ? [game.documentsURL URLByAppendingPathComponent:@"data/mods" isDirectory:YES]
+        : [self effectiveModTargetURLForGame:game];
+    if (!targetRoot || ![fm fileExistsAtPath:targetRoot.path]) {
+        [self writeBridgeManifestLockedForGame:game];
+        return;
+    }
+
+    NSSet<NSString *> *stardewDisabled = isStardew ? [self readStardewDisabledModIdsLockedForGame:game] : [NSSet set];
+
+    // Load optional in-game workshop metadata written by StardewValley-iOS (.sv_installed_meta.json)
+    NSDictionary *svMetaFolders = nil;
+    if (isStardew) {
+        NSDictionary *svMeta = LCMHReadJSONFile([game.documentsURL URLByAppendingPathComponent:@".sv_installed_meta.json"]);
+        if ([svMeta[@"folders"] isKindOfClass:NSDictionary.class]) {
+            svMetaFolders = svMeta[@"folders"];
+        }
+    }
+
+    // 1. Reconcile existing records for this game against live disk & mods_control.json
+    NSMutableSet<NSString *> *claimedFoldersLow = [NSMutableSet set];
+    NSMutableArray<LCMHModRecord *> *toRemove = [NSMutableArray array];
+
+    for (LCMHModRecord *r in self.records) {
+        if (![r.gameKey isEqualToString:game.gameKey]) continue;
+
+        if (ad == LCMHModAdapterMHGU) {
+            NSString *fn = r.mhguDeployedFolderName ?: r.externalFolderName;
+            if (fn.length > 0) {
+                NSString *clean = [fn hasPrefix:@"_"] ? [fn substringFromIndex:1] : fn;
+                [claimedFoldersLow addObject:clean.lowercaseString];
+                [claimedFoldersLow addObject:[@"_" stringByAppendingString:clean].lowercaseString];
+                BOOL activeExists = [fm fileExistsAtPath:[targetRoot URLByAppendingPathComponent:clean].path];
+                BOOL disExists = [fm fileExistsAtPath:[targetRoot URLByAppendingPathComponent:[@"_" stringByAppendingString:clean]].path];
+                if (r.externalSource.length > 0 && !activeExists && !disExists) {
+                    [toRemove addObject:r];
+                    dirty = YES;
+                    continue;
+                }
+                if (activeExists && !r.enabled) { r.enabled = YES; dirty = YES; updated++; }
+                else if (!activeExists && disExists && r.enabled) { r.enabled = NO; dirty = YES; updated++; }
+            }
+            continue;
+        }
+
+        NSArray<NSString *> *folders = [self deployedTopLevelFoldersForRecord:r];
+        BOOL anyFolderOnDisk = NO;
+        for (NSString *fn in folders) {
+            [claimedFoldersLow addObject:fn.lowercaseString];
+            if ([fm fileExistsAtPath:[targetRoot URLByAppendingPathComponent:fn].path]) {
+                anyFolderOnDisk = YES;
+            }
+        }
+
+        if (r.externalSource.length > 0) {
+            // If deleted inside the game (and no staged backup exists), prune stale record cleanly
+            NSURL *stagedPayload = [[self stagingURLForGameKey:game.gameKey stagedFolder:r.stagedFolderName]
+                                    URLByAppendingPathComponent:@"payload" isDirectory:YES];
+            BOOL hasStagedBackup = [fm fileExistsAtPath:stagedPayload.path];
+            if (!anyFolderOnDisk && !hasStagedBackup) {
+                [toRemove addObject:r];
+                dirty = YES;
+                continue;
+            }
+        }
+
+        if (isStardew && anyFolderOnDisk) {
+            // Refresh smapiUniqueIds if missing (e.g. legacy LCModHub record from v1.5.1)
+            if (r.smapiUniqueIds.count == 0) {
+                NSMutableArray<NSString *> *uids = [NSMutableArray array];
+                for (NSString *fn in folders) {
+                    NSDictionary *info = LCMHCollectStardewManifestInfoInDirectory([targetRoot URLByAppendingPathComponent:fn isDirectory:YES]);
+                    NSArray *foundIds = info[@"uniqueIds"];
+                    if (foundIds.count > 0) [uids addObjectsFromArray:foundIds];
+                    if (r.nexusModId == 0 && [info[@"nexusModId"] integerValue] > 0) {
+                        r.nexusDomain = @"stardewvalley";
+                        r.nexusModId = [info[@"nexusModId"] integerValue];
+                        dirty = YES;
+                    }
+                }
+                if (uids.count > 0) {
+                    r.smapiUniqueIds = [uids copy];
+                    dirty = YES;
+                }
+            }
+            if (r.smapiUniqueIds.count > 0) {
+                BOOL allDisabled = YES;
+                for (NSString *uid in r.smapiUniqueIds) {
+                    if (![stardewDisabled containsObject:uid.lowercaseString]) {
+                        allDisabled = NO;
+                        break;
+                    }
+                }
+                BOOL diskEnabled = !allDisabled;
+                if (r.enabled != diskEnabled) {
+                    r.enabled = diskEnabled;
+                    dirty = YES;
+                    updated++;
+                }
+            }
+        } else if (isStardew && !anyFolderOnDisk && r.enabled && r.externalSource.length == 0) {
+            // User deleted an LCModHub-deployed folder inside Stardew -> mark disabled so user can re-enable from staging
+            r.enabled = NO;
+            dirty = YES;
+            updated++;
+        }
+    }
+
+    if (toRemove.count > 0) {
+        [self.records removeObjectsInArray:toRemove];
+        updated += toRemove.count;
+    }
+
+    // 2. Scan live mod directory for unmanaged folders (e.g. downloaded inside Stardew's built-in N网 / StS2 Steam Workshop / manual drop)
+    NSArray<NSURL *> *topItems = [fm contentsOfDirectoryAtURL:targetRoot
+                                   includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                      options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                        error:nil];
+    NSString *effDomain = [self effectiveNexusDomainForGame:game];
+    NSString *effSubdir = (ad == LCMHModAdapterMHGU) ? @"data/mods" : [self effectiveModSubdirForGame:game];
+
+    for (NSURL *dirURL in topItems) {
+        NSNumber *isDir = nil;
+        [dirURL getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+        if (!isDir.boolValue) continue;
+
+        NSString *folderName = dirURL.lastPathComponent;
+        NSString *lowName = folderName.lowercaseString;
+        if ([lowName hasPrefix:@"."] || [lowName isEqualToString:@"__macosx"]) continue;
+        if ([claimedFoldersLow containsObject:lowName]) continue;
+
+        NSString *displayName = folderName;
+        NSString *author = nil;
+        NSString *version = nil;
+        NSString *previewUrl = nil;
+        NSInteger nexusModId = 0;
+        NSArray<NSString *> *smapiUids = @[];
+        BOOL modEnabled = YES;
+        NSString *sourceHint = @"游戏目录同步";
+
+        if (ad == LCMHModAdapterMHGU) {
+            BOOL disabledPref = [folderName hasPrefix:@"_"];
+            NSString *cleanMHGU = disabledPref ? [folderName substringFromIndex:1] : folderName;
+            if ([claimedFoldersLow containsObject:cleanMHGU.lowercaseString]) continue;
+            displayName = cleanMHGU;
+            modEnabled = !disabledPref;
+        } else if (isStardew) {
+            NSDictionary *info = LCMHCollectStardewManifestInfoInDirectory(dirURL);
+            smapiUids = [info[@"uniqueIds"] isKindOfClass:NSArray.class] ? info[@"uniqueIds"] : @[];
+            if ([info[@"name"] length] > 0) displayName = info[@"name"];
+            if ([info[@"author"] length] > 0) author = info[@"author"];
+            if ([info[@"version"] length] > 0) version = info[@"version"];
+            nexusModId = [info[@"nexusModId"] integerValue];
+
+            // Overlay richer metadata from Stardew's built-in Workshop (.sv_installed_meta.json) if available
+            NSDictionary *svEntry = nil;
+            for (NSString *k in svMetaFolders) {
+                if ([k caseInsensitiveCompare:folderName] == NSOrderedSame && [svMetaFolders[k] isKindOfClass:NSDictionary.class]) {
+                    svEntry = svMetaFolders[k];
+                    break;
+                }
+            }
+            if (svEntry) {
+                NSInteger svNxId = [svEntry[@"nexusModId"] integerValue];
+                if (svNxId > 0) nexusModId = svNxId;
+                if ([svEntry[@"previewImageUrl"] isKindOfClass:NSString.class] && [svEntry[@"previewImageUrl"] length] > 0) {
+                    previewUrl = svEntry[@"previewImageUrl"];
+                }
+                if (author.length == 0 && [svEntry[@"author"] isKindOfClass:NSString.class]) author = svEntry[@"author"];
+                if (version.length == 0 && [svEntry[@"version"] isKindOfClass:NSString.class]) version = svEntry[@"version"];
+                if ([svEntry[@"name"] isKindOfClass:NSString.class] && [svEntry[@"name"] length] > 0 && [displayName isEqualToString:folderName]) {
+                    displayName = svEntry[@"name"];
+                }
+                sourceHint = @"游戏内 N网工坊同步";
+            }
+
+            if (smapiUids.count > 0) {
+                BOOL allDisabled = YES;
+                for (NSString *uid in smapiUids) {
+                    if (![stardewDisabled containsObject:uid.lowercaseString]) {
+                        allDisabled = NO;
+                        break;
+                    }
+                }
+                modEnabled = !allDisabled;
+            }
+        } else {
+            // Slay the Spire 2 (mod_manifest.json)
+            NSURL *stsMan = [dirURL URLByAppendingPathComponent:@"mod_manifest.json"];
+            NSDictionary *stsDict = [fm fileExistsAtPath:stsMan.path] ? LCMHParseJSONCFile(stsMan) : nil;
+            if (stsDict) {
+                if ([stsDict[@"name"] isKindOfClass:NSString.class] && [stsDict[@"name"] length] > 0) displayName = stsDict[@"name"];
+                if ([stsDict[@"author"] isKindOfClass:NSString.class]) author = stsDict[@"author"];
+                if ([stsDict[@"version"] isKindOfClass:NSString.class]) version = stsDict[@"version"];
+                sourceHint = @"StS2 工坊/目录同步";
+            }
+            // RimWorld (About/About.xml)
+            NSURL *rwAbout = [dirURL URLByAppendingPathComponent:@"About/About.xml"];
+            if ([fm fileExistsAtPath:rwAbout.path]) {
+                NSString *xml = [NSString stringWithContentsOfURL:rwAbout encoding:NSUTF8StringEncoding error:nil];
+                NSString *n = LCMHExtractXMLTagValue(xml, @"name");
+                NSString *a = LCMHExtractXMLTagValue(xml, @"author");
+                if (n.length > 0) displayName = n;
+                if (a.length > 0) author = a;
+                sourceHint = @"RimWorld 目录同步";
+            }
+            // Darkest Dungeon (project.xml)
+            NSURL *ddProj = [dirURL URLByAppendingPathComponent:@"project.xml"];
+            if ([fm fileExistsAtPath:ddProj.path]) {
+                NSString *xml = [NSString stringWithContentsOfURL:ddProj encoding:NSUTF8StringEncoding error:nil];
+                NSString *n = LCMHExtractXMLTagValue(xml, @"Title");
+                NSString *a = LCMHExtractXMLTagValue(xml, @"Author");
+                if (n.length > 0) displayName = n;
+                if (a.length > 0) author = a;
+                sourceHint = @"暗黑地牢目录同步";
+            }
+            // The Binding of Isaac (metadata.xml)
+            NSURL *isaacMeta = [dirURL URLByAppendingPathComponent:@"metadata.xml"];
+            if ([fm fileExistsAtPath:isaacMeta.path]) {
+                NSString *xml = [NSString stringWithContentsOfURL:isaacMeta encoding:NSUTF8StringEncoding error:nil];
+                NSString *n = LCMHExtractXMLTagValue(xml, @"name");
+                if (n.length > 0) displayName = n;
+                sourceHint = @"以撒目录同步";
+            }
+            // Oxygen Not Included (mod_info.yaml)
+            NSURL *oniYaml = [dirURL URLByAppendingPathComponent:@"mod_info.yaml"];
+            if ([fm fileExistsAtPath:oniYaml.path]) {
+                NSString *yml = [NSString stringWithContentsOfURL:oniYaml encoding:NSUTF8StringEncoding error:nil];
+                NSString *n = LCMHExtractYAMLField(yml, @"title");
+                if (n.length > 0) displayName = n;
+                sourceHint = @"缺氧目录同步";
+            }
+            // Generic manifest.json fallback (Brotato / Thunderstore)
+            NSURL *genMan = [dirURL URLByAppendingPathComponent:@"manifest.json"];
+            if ([fm fileExistsAtPath:genMan.path] && [displayName isEqualToString:folderName]) {
+                NSDictionary *gm = LCMHParseJSONCFile(genMan);
+                if ([gm[@"name"] isKindOfClass:NSString.class] && [gm[@"name"] length] > 0) displayName = gm[@"name"];
+                else if ([gm[@"Name"] isKindOfClass:NSString.class] && [gm[@"Name"] length] > 0) displayName = gm[@"Name"];
+                if (author.length == 0 && [gm[@"author"] isKindOfClass:NSString.class]) author = gm[@"author"];
+            }
+        }
+
+        LCMHModRecord *extRec = [LCMHModRecord new];
+        extRec.modId = [NSString stringWithFormat:@"ext_%@", [NSUUID.UUID.UUIDString substringToIndex:8].lowercaseString];
+        extRec.gameKey = game.gameKey;
+        extRec.name = displayName;
+        extRec.author = author.length > 0 ? author : sourceHint;
+        extRec.version = version;
+        if (nexusModId > 0 && effDomain.length > 0) {
+            extRec.nexusDomain = effDomain;
+            extRec.nexusModId = nexusModId;
+        }
+        extRec.previewImageUrl = previewUrl;
+        extRec.enabled = modEnabled;
+        extRec.installedAt = NSDate.date.timeIntervalSince1970;
+        extRec.sizeBytes = LCMHDirectoryTotalBytes(dirURL);
+        extRec.stagedFolderName = [NSString stringWithFormat:@"%@_%@", extRec.modId, LCMHSanitizeIdentifier(folderName)];
+        extRec.externalSource = @"in_game";
+        extRec.externalFolderName = (ad == LCMHModAdapterMHGU && [folderName hasPrefix:@"_"]) ? [folderName substringFromIndex:1] : folderName;
+        extRec.smapiUniqueIds = smapiUids;
+        if (ad == LCMHModAdapterMHGU) {
+            extRec.mhguDeployedFolderName = extRec.externalFolderName;
+            extRec.deployedRelativePaths = @[];
+        } else {
+            extRec.deployedRelativePaths = @[folderName];
+        }
+        extRec.summary = [NSString stringWithFormat:@"%@ · Documents/%@/%@", sourceHint, effSubdir, folderName];
+
+        // Cache bundled preview image if present (e.g. RimWorld About/Preview.png)
+        NSURL *bundledPreview = LCMHFindBestPreviewImageInDirectory(dirURL);
+        if (bundledPreview) {
+            NSURL *stDir = [self stagingURLForGameKey:game.gameKey stagedFolder:extRec.stagedFolderName];
+            [fm createDirectoryAtURL:stDir withIntermediateDirectories:YES attributes:nil error:nil];
+            NSString *ext = bundledPreview.pathExtension.lowercaseString;
+            NSString *destName = ext.length ? [NSString stringWithFormat:@"preview.%@", ext] : @"preview.img";
+            NSURL *dstImg = [stDir URLByAppendingPathComponent:destName];
+            [fm removeItemAtURL:dstImg error:nil];
+            if ([fm copyItemAtURL:bundledPreview toURL:dstImg error:nil]) {
+                extRec.localPreviewImageName = destName;
+            }
+        } else if (extRec.previewImageUrl.length > 0) {
+            [self cacheRemotePreviewInBackgroundForRecord:extRec];
+        }
+
+        [self.records addObject:extRec];
+        [claimedFoldersLow addObject:lowName];
+        adopted++;
+        dirty = YES;
+    }
+
+    if (dirty) {
+        [self saveLibraryLocked];
+    }
+    [self writeBridgeManifestLockedForGame:game];
+    if (adoptedOut) *adoptedOut = adopted;
+    if (updatedOut) *updatedOut = updated;
+}
+
+- (void)syncExternalModsForGame:(LCMHGameEntry *)game
+                     completion:(nullable void (^)(NSUInteger, NSUInteger))completion {
+    if (!game) {
+        if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(0, 0); });
+        return;
+    }
+    dispatch_async(self.workQueue, ^{
+        NSUInteger adopted = 0, updated = 0;
+        [self syncExternalModsLockedForGame:game adoptedOut:&adopted updatedOut:&updated];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (adopted > 0 || updated > 0) {
+                [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
+            }
+            if (completion) completion(adopted, updated);
+        });
+    });
 }
 
 #pragma mark - Public Async Mod Operations
@@ -1396,8 +2136,10 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
 
         if (adapter == LCMHModAdapterModSubfolder) {
             // RimWorld (About/About.xml), Slay the Spire 2 (mod_manifest.json / .pck / .dll),
-            // Darkest Dungeon (project.xml), Stardew Valley (manifest.json), Madeira PC ports:
+            // Darkest Dungeon (project.xml), Stardew Valley (manifest.json), Isaac (metadata.xml),
+            // ONI (mod_info.yaml), Madeira PC ports:
             // ALWAYS isolate each mod inside its own <ModFolder>/ so multiple mods never collide!
+            [self migrateLegacyCapitalModsDirLockedForGame:game];
             [fm createDirectoryAtURL:payloadDir withIntermediateDirectories:YES attributes:nil error:nil];
             NSArray<NSURL *> *modRoots = LCMHFindPerModRootsInDirectory(extractedDir);
             if (modRoots.count > 0) {
@@ -1407,10 +2149,10 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                 for (NSURL *rootURL in modRoots) {
                     NSString *rootCanon = LCMHCanonicalExistingPath(rootURL);
                     NSString *baseName = [rootCanon isEqualToString:extractedCanon]
-                        ? LCMHSanitizeIdentifier(cleanName)
-                        : LCMHSanitizeIdentifier(rootURL.lastPathComponent);
+                        ? LCMHSanitizeModFolderName(cleanName)
+                        : LCMHSanitizeModFolderName(rootURL.lastPathComponent);
                     if (baseName.length == 0 || [baseName.lowercaseString isEqualToString:@"mods"]) {
-                        baseName = LCMHSanitizeIdentifier(cleanName);
+                        baseName = LCMHSanitizeModFolderName(cleanName);
                     }
                     NSString *uniqueName = baseName;
                     NSUInteger suffix = 2;
@@ -1431,9 +2173,9 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                     ? [NSString stringWithFormat:@"独立目录 %@/", folderNames.firstObject]
                     : [NSString stringWithFormat:@"%lu 个独立 Mod 目录", (unsigned long)folderNames.count];
             } else {
-                // No known manifest (e.g., pure Godot .pck / C# .dll / resource mod): unwrap junk outer dir, then wrap in <SanitizedName>/
+                // No known manifest (e.g., pure Godot .pck / C# .dll / resource mod): unwrap junk outer dir, then wrap in <FolderName>/
                 NSURL *unwrapped = LCMHUnwrapSingleWrapperDirectoryIfNeeded(extractedDir);
-                NSString *folderName = LCMHSanitizeIdentifier(cleanName);
+                NSString *folderName = LCMHSanitizeModFolderName(cleanName);
                 NSURL *dstRoot = [payloadDir URLByAppendingPathComponent:folderName isDirectory:YES];
                 if (![fm copyItemAtURL:unwrapped toURL:dstRoot error:&cpErr]) {
                     [fm removeItemAtURL:stagedDir error:nil];
@@ -1461,6 +2203,21 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             }
         }
 
+        // For Stardew Valley (SMAPI): capture UniqueIDs & UpdateKeys Nexus ID for bidirectional mods_control.json sync
+        if ([self isStardewGame:game]) {
+            NSDictionary *svInfo = LCMHCollectStardewManifestInfoInDirectory(payloadDir);
+            NSArray<NSString *> *uids = [svInfo[@"uniqueIds"] isKindOfClass:NSArray.class] ? svInfo[@"uniqueIds"] : @[];
+            if (uids.count > 0) {
+                record.smapiUniqueIds = uids;
+            }
+            if (record.nexusModId == 0 && [svInfo[@"nexusModId"] integerValue] > 0) {
+                record.nexusDomain = @"stardewvalley";
+                record.nexusModId = [svInfo[@"nexusModId"] integerValue];
+            }
+            if (record.author.length == 0 && [svInfo[@"author"] length] > 0) record.author = svInfo[@"author"];
+            if (record.version.length == 0 && [svInfo[@"version"] length] > 0) record.version = svInfo[@"version"];
+        }
+
         attachPreviewLocked();
         record.sizeBytes = LCMHDirectoryTotalBytes(stagedDir);
         NSError *depErr = nil;
@@ -1468,6 +2225,9 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             [fm removeItemAtURL:stagedDir error:nil];
             finish(nil, depErr);
             return;
+        }
+        if ([self isStardewGame:game] && record.smapiUniqueIds.count > 0) {
+            [self updateStardewControlFileLockedForGame:game uniqueIds:record.smapiUniqueIds disabled:NO];
         }
         NSString *effSubdir = [self effectiveModSubdirForGame:game];
         if (extraSummaryTag.length > 0) {
@@ -1480,6 +2240,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
 
         [self.records addObject:record];
         [self saveLibraryLocked];
+        [self writeBridgeManifestLockedForGame:game];
         finish(record, nil);
     });
 }
@@ -1490,6 +2251,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
     completion:(void (^)(BOOL, NSString * _Nullable))completion {
     dispatch_async(self.workQueue, ^{
         LCMHModAdapterType adapter = [self effectiveAdapterForGame:game];
+        NSFileManager *fm = NSFileManager.defaultManager;
         BOOL prev = record.enabled;
         record.enabled = enabled;
         NSError *err = nil;
@@ -1504,7 +2266,43 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
         } else if (adapter == LCMHModAdapterMHGU) {
             ok = [self deployMHGURecordLocked:record enabled:enabled forGame:game error:&err];
             msg = enabled ? @"已启用 MHGU Mod" : @"已停用 MHGU Mod（自动添加 _ 前缀）";
+        } else if ([self isStardewGame:game] && record.smapiUniqueIds.count > 0 && game.documentsURL) {
+            // Bidirectional Stardew Valley toggle via Documents/mods_control.json (keeps mod visible as enabled/disabled in BOTH UIs!)
+            NSURL *targetRoot = [self effectiveModTargetURLForGame:game];
+            NSArray<NSString *> *folders = [self deployedTopLevelFoldersForRecord:record];
+            BOOL anyOnDisk = NO;
+            for (NSString *fn in folders) {
+                if (targetRoot && [fm fileExistsAtPath:[targetRoot URLByAppendingPathComponent:fn].path]) {
+                    anyOnDisk = YES;
+                    break;
+                }
+            }
+            if (enabled && !anyOnDisk) {
+                // Re-deploy files from staging if previously removed from disk
+                ok = [self deployGenericRecordLocked:record enabled:YES forGame:game error:&err];
+                if (ok) {
+                    [self updateStardewControlFileLockedForGame:game uniqueIds:record.smapiUniqueIds disabled:NO];
+                }
+            } else {
+                ok = [self updateStardewControlFileLockedForGame:game uniqueIds:record.smapiUniqueIds disabled:!enabled];
+            }
+            msg = enabled
+                ? @"已启用星露谷 Mod（已同步游戏内 mods_control.json）"
+                : @"已停用星露谷 Mod（已同步游戏内工坊，保留文件方便随时恢复）";
         } else {
+            // For externally adopted non-Stardew mods (e.g. StS2 / RimWorld / Darkest Dungeon),
+            // copy into staging payload BEFORE removing from game directory so disable is 100% lossless!
+            if (!enabled && record.externalSource.length > 0 && record.externalFolderName.length > 0) {
+                NSURL *targetRoot = [self effectiveModTargetURLForGame:game];
+                NSURL *liveFolder = targetRoot ? [targetRoot URLByAppendingPathComponent:record.externalFolderName isDirectory:YES] : nil;
+                NSURL *stagedPayload = [[self stagingURLForGameKey:game.gameKey stagedFolder:record.stagedFolderName]
+                                        URLByAppendingPathComponent:@"payload" isDirectory:YES];
+                NSURL *stagedCopy = [stagedPayload URLByAppendingPathComponent:record.externalFolderName isDirectory:YES];
+                if (liveFolder && [fm fileExistsAtPath:liveFolder.path] && ![fm fileExistsAtPath:stagedCopy.path]) {
+                    [fm createDirectoryAtURL:stagedPayload withIntermediateDirectories:YES attributes:nil error:nil];
+                    [fm copyItemAtURL:liveFolder toURL:stagedCopy error:nil];
+                }
+            }
             ok = [self deployGenericRecordLocked:record enabled:enabled forGame:game error:&err];
             msg = enabled ? @"已启用 Mod" : @"已停用 Mod（已从游戏目录安全移除）";
         }
@@ -1513,6 +2311,7 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             record.enabled = prev;
         }
         [self saveLibraryLocked];
+        [self writeBridgeManifestLockedForGame:game];
 
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:LCMHModsDidChangeNotification object:game.gameKey];
@@ -1579,11 +2378,27 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
             [self deployMHGURecordLocked:record enabled:NO forGame:game error:nil];
         } else if (adapter != LCMHModAdapterMHRise && adapter != LCMHModAdapterREEngineNSW2) {
             [self deployGenericRecordLocked:record enabled:NO forGame:game error:nil];
+            if (record.externalFolderName.length > 0) {
+                NSURL *targetRoot = [self effectiveModTargetURLForGame:game];
+                if (targetRoot && LCMHIsSafeRelativePath(record.externalFolderName)) {
+                    [fm removeItemAtURL:[targetRoot URLByAppendingPathComponent:record.externalFolderName] error:nil];
+                }
+            }
+        }
+
+        if ([self isStardewGame:game]) {
+            if (record.smapiUniqueIds.count > 0) {
+                [self updateStardewControlFileLockedForGame:game uniqueIds:record.smapiUniqueIds disabled:NO];
+            }
+            for (NSString *fn in [self deployedTopLevelFoldersForRecord:record]) {
+                [self removeFolderFromStardewInstalledMetaLocked:fn forGame:game];
+            }
         }
 
         [fm removeItemAtURL:[self stagingURLForGameKey:game.gameKey stagedFolder:record.stagedFolderName] error:nil];
         [self.records removeObject:record];
         [self saveLibraryLocked];
+        [self writeBridgeManifestLockedForGame:game];
 
         NSString *msg = @"已彻底删除 Mod";
         if (adapter == LCMHModAdapterMHRise || adapter == LCMHModAdapterREEngineNSW2) {
@@ -1715,7 +2530,17 @@ static void LCMHMergeManagedCheatsIntoFile(NSURL *cheatFileURL, NSArray<NSString
                 ok = NO;
             }
         } else {
-            [actions addObject:@"已完成目录与探测校验"];
+            NSUInteger migrated = [self migrateLegacyCapitalModsDirLockedForGame:game];
+            if (migrated > 0) {
+                [actions addObject:[NSString stringWithFormat:@"已自动合并迁移 %lu 个旧版 Documents/Mods 模组到 Documents/mods", (unsigned long)migrated]];
+            }
+            NSUInteger adopted = 0, updated = 0;
+            [self syncExternalModsLockedForGame:game adoptedOut:&adopted updatedOut:&updated];
+            if (adopted > 0 || updated > 0) {
+                [actions addObject:[NSString stringWithFormat:@"已双向同步游戏内 Mod（新识别 %lu 个，状态同步 %lu 项）", (unsigned long)adopted, (unsigned long)updated]];
+            } else {
+                [actions addObject:@"已完成目录与双向同步校验"];
+            }
         }
 
         NSString *summary = ok

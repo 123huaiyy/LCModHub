@@ -143,9 +143,11 @@ didFinishDownloadingToURL:(NSURL *)location {
                            source:(LCMHWorkshopSource)source {
     NSString *d = (gameDomain ?: @"").lowercaseString;
     if (source == LCMHWorkshopSourceSteamWorkshop) {
-        // Verified Steam AppIDs for managed C# / .NET JIT games:
-        // 294100 = RimWorld, 2868840 = Slay the Spire 2, 646570 = Slay the Spire, 413150 = Stardew Valley, 367520 = Hollow Knight
-        if (gameId == 294100 || gameId == 2868840 || gameId == 646570 || gameId == 413150 || gameId == 367520) {
+        // Verified Steam AppIDs for managed C# / .NET games:
+        // 294100 = RimWorld, 2868840 = Slay the Spire 2, 646570 = Slay the Spire,
+        // 413150 = Stardew Valley, 367520 = Hollow Knight, 457140 = Oxygen Not Included, 264710 = Subnautica
+        if (gameId == 294100 || gameId == 2868840 || gameId == 646570 || gameId == 413150 ||
+            gameId == 367520 || gameId == 457140 || gameId == 264710) {
             return YES;
         }
     } else if (source == LCMHWorkshopSourceGameBanana) {
@@ -156,8 +158,8 @@ didFinishDownloadingToURL:(NSURL *)location {
         }
     } else {
         // Verified NexusMods IDs: 424 = RimWorld, 8916 = Slay The Spire II,
-        // 1303 = Stardew Valley, 2490 = Hollow Knight
-        if (gameId == 424 || gameId == 8916 || gameId == 1303 || gameId == 2490) {
+        // 1303 = Stardew Valley, 2490 = Hollow Knight, 2665 = Oxygen Not Included, 1155 = Subnautica
+        if (gameId == 424 || gameId == 8916 || gameId == 1303 || gameId == 2490 || gameId == 2665 || gameId == 1155) {
             return YES;
         }
     }
@@ -167,7 +169,9 @@ didFinishDownloadingToURL:(NSURL *)location {
         @"slaythespireii",
         @"stardewvalley",
         @"hollowknight",
-        @"hollowknightsilksong"
+        @"hollowknightsilksong",
+        @"oxygennotincluded",
+        @"subnautica"
     ];
     for (NSString *dom in csharpDomains) {
         if ([d isEqualToString:dom] || [d containsString:dom]) {
@@ -347,16 +351,25 @@ static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Null
         return;
     }
 
-    // 5. Relaxed C# managed .dll / Harmony advisory for RimWorld / Slay the Spire II / Stardew Valley / Hollow Knight
+    // 5. Relaxed C# managed .dll / Harmony advisory for RimWorld / Slay the Spire II / Stardew Valley / Hollow Knight / ONI
     if (isManagedCSharp && (hitManagedCSharpReqs.count > 0 || managedCSharpKeywordHit.length > 0)) {
+        NSString *domLow = (mod.gameDomain ?: @"").lowercaseString;
+        BOOL isInterpreterPort = [domLow isEqualToString:@"stardewvalley"] || mod.gameId == 1303 ||
+                                 [domLow isEqualToString:@"slaythespire2"] || mod.gameId == 8916 ||
+                                 (mod.source == LCMHWorkshopSourceSteamWorkshop && (mod.gameId == 413150 || mod.gameId == 2868840));
         mod.compatLevel = LCMHCompatNeedsCheck;
-        mod.compatBadgeText = @"🟡 C#托管·需JIT";
+        mod.compatBadgeText = isInterpreterPort ? @"🟡 C#托管·免JIT" : @"🟡 C#托管·需JIT";
         if (hitManagedCSharpReqs.count > 0) {
-            mod.compatReason = [NSString stringWithFormat:@"已放宽 C# 托管判定（前置：%@）：边缘世界 / 杀戮尖塔 2 / 星露谷等 iOS JIT 版支持运行跨平台 .NET IL 托管 .dll（非 Windows x64 原生 DLL），通常可直接可用（请开启 JIT 并配合对应加载器）。",
-                                [hitManagedCSharpReqs componentsJoinedByString:@"、"]];
+            mod.compatReason = isInterpreterPort
+                ? [NSString stringWithFormat:@"已放宽 C# 托管判定（前置：%@）：星露谷 (SVMono/SMAPI 4.5.2) 与 杀戮尖塔 2 (StS2Mono) 已内置 Mono 9 解释器 + Harmony，无需 JIT 即可直接加载跨平台 .NET 托管模组。",
+                   [hitManagedCSharpReqs componentsJoinedByString:@"、"]]
+                : [NSString stringWithFormat:@"已放宽 C# 托管判定（前置：%@）：边缘世界 / 缺氧 / 空洞骑士等支持运行跨平台 .NET IL 托管 .dll（非 Windows x64 原生 DLL），开启 JIT 后通常可用。",
+                   [hitManagedCSharpReqs componentsJoinedByString:@"、"]];
         } else {
-            mod.compatReason = [NSString stringWithFormat:@"已放宽 C# 托管判定（命中 \"%@\"）：该游戏为 .NET/Mono/Godot C# 架构，托管 .dll 为跨平台 IL 字节码，iOS 开启 JIT 后通常可用（若内部调用 Win32 原生 API 则需实测）。",
-                                managedCSharpKeywordHit];
+            mod.compatReason = isInterpreterPort
+                ? [NSString stringWithFormat:@"已放宽 C# 托管判定（命中 \"%@\"）：SVMono / StS2Mono 内置 Mono 9 解释器 + AutoCompat，免 JIT 直接支持绝大多数跨平台 C# .dll 模组。", managedCSharpKeywordHit]
+                : [NSString stringWithFormat:@"已放宽 C# 托管判定（命中 \"%@\"）：该游戏为 .NET/Mono/Godot C# 架构，托管 .dll 为跨平台 IL 字节码，iOS 开启 JIT 后通常可用（若内部调用 Win32 原生 API 则需实测）。",
+                   managedCSharpKeywordHit];
         }
         return;
     }

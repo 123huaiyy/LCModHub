@@ -441,6 +441,9 @@
     [self setupTabsAndContainers];
     [self refreshInstalledMods];
     [self switchToTabIndex:0];
+    if (self.selectedGame) {
+        [[LCMHModManager sharedManager] syncExternalModsForGame:self.selectedGame completion:nil];
+    }
 }
 
 - (void)dealloc {
@@ -488,7 +491,21 @@
                                               handler:^(__kindof UIAction *action) {
         [weakSelf openCurrentGameModsFolder];
     }];
-    return [UIMenu menuWithTitle:@"导入与文件（内置 ZIP/RAR/7Z 解压）" children:@[importFile, importFolder, openModsDir]];
+    UIAction *syncExtMods = [UIAction actionWithTitle:@"同步游戏内已装 Mod（星露谷 / StS2 等）"
+                                                image:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath"]
+                                           identifier:nil
+                                              handler:^(__kindof UIAction *action) {
+        if (!weakSelf.selectedGame) return;
+        [[LCMHModManager sharedManager] syncExternalModsForGame:weakSelf.selectedGame completion:^(NSUInteger adopted, NSUInteger updated) {
+            [weakSelf refreshInstalledMods];
+            [weakSelf rebuildGamePickerMenu];
+            NSString *msg = (adopted > 0 || updated > 0)
+                ? [NSString stringWithFormat:@"已完成双向同步：新识别 %lu 个游戏内 Mod，状态同步 %lu 项。", (unsigned long)adopted, (unsigned long)updated]
+                : @"当前游戏 Mod 目录已与 LCModHub 完全同步，无需新增项。";
+            [weakSelf showAlertTitle:@"双向同步完成" message:msg];
+        }];
+    }];
+    return [UIMenu menuWithTitle:@"导入与文件（内置 ZIP/RAR/7Z 解压）" children:@[importFile, importFolder, syncExtMods, openModsDir]];
 }
 
 - (void)rebuildGamePickerMenu {
@@ -520,6 +537,7 @@
             [weakSelf refreshInstalledMods];
             [weakSelf refreshWorkshopForCurrentGameIfNeeded:YES];
             [weakSelf.settingsTable reloadData];
+            [[LCMHModManager sharedManager] syncExternalModsForGame:g completion:nil];
         }];
         if (@available(iOS 15.0, *)) act.subtitle = sub;
         act.state = [g.gameKey isEqualToString:self.selectedGame.gameKey] ? UIMenuElementStateOn : UIMenuElementStateOff;
@@ -1733,7 +1751,9 @@
     if (!cell) cell = [[LCMHInstalledModCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid];
     LCMHModRecord *mod = self.installedMods[(NSUInteger)indexPath.row];
     cell.currentModId = mod.modId;
-    cell.modTitleLabel.text = mod.warnings.count > 0 ? [NSString stringWithFormat:@"⚠️ %@", mod.name] : mod.name;
+    cell.modTitleLabel.text = mod.warnings.count > 0
+        ? [NSString stringWithFormat:@"⚠️ %@", mod.name]
+        : (mod.externalSource.length > 0 ? [NSString stringWithFormat:@"🔗 %@", mod.name] : mod.name);
     cell.modDetailLabel.text = [NSString stringWithFormat:@"%@ · %@", LCMHFormatBytes(mod.sizeBytes), mod.summary.length ? mod.summary : @"已就绪"];
     cell.enableSwitch.on = mod.enabled;
     cell.enableSwitch.enabled = YES;
@@ -2102,7 +2122,7 @@
     [ac addAction:[UIAlertAction actionWithTitle:@"RE Engine Switch 2（PRAGMATA：PC 转 NSW2 + 自动挂载 PAK）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterREEngineNSW2); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"MHGU（data/mods 下划线开关 + .nro）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterMHGU); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"DmIOS Switch（mods/romfs 覆盖 + 自动 env.txt）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterSwitchOverlay); }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"PC/原生移植（边缘世界 / 杀戮尖塔2 / 暗黑地牢独立子目录）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterModSubfolder); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"PC/原生移植（星露谷 / 边缘世界 / 杀戮尖塔2 / 暗黑地牢独立子目录）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterModSubfolder); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"通用目录（Documents/自定义子目录直拷）" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { apply(LCMHModAdapterGenericFolder); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = self.view;

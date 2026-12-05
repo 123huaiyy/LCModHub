@@ -149,6 +149,7 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
     if (hasRiseCheatSig ||
         [tidUpper isEqualToString:@"0100559011740000"] ||
         [tidUpper isEqualToString:@"0100B04011742000"] ||
+        [bid containsString:@".mhr."] ||
         [combined containsString:@"monsterhunterrise"] ||
         [combined containsString:@"monster hunter rise"] ||
         [combined containsString:@"mhrise"] ||
@@ -170,7 +171,8 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
 
     // 2. PRAGMATA (nxnative / Switch 2 Ounce RE Engine -> natives/NSW2 + KPKA patch_004+ + auto env.txt overlay)
     if ([tidUpper isEqualToString:@"0400C76024710000"] ||
-        [combined containsString:@"pragmata"]) {
+        [combined containsString:@"pragmata"] ||
+        [combined containsString:@"识质存在"]) {
         entry.defaultAdapter = LCMHModAdapterREEngineNSW2;
         entry.defaultNexusDomain = @"pragmata";
         entry.defaultNexusGameName = @"PRAGMATA";
@@ -219,7 +221,10 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
             entry.defaultModSubdir = @"game/Mods";
             entry.engineBadge = @"边缘世界 (Port17) · Steam工坊/独立子目录";
         } else if (isMadeira) {
-            entry.defaultModSubdir = @"RimWorld/mods";
+            BOOL hasCapMods = entry.documentsURL &&
+                              [fm fileExistsAtPath:[entry.documentsURL URLByAppendingPathComponent:@"RimWorld/Mods"].path] &&
+                              ![fm fileExistsAtPath:[entry.documentsURL URLByAppendingPathComponent:@"RimWorld/mods"].path];
+            entry.defaultModSubdir = hasCapMods ? @"RimWorld/Mods" : @"RimWorld/mods";
             entry.engineBadge = @"边缘世界 (Madeira) · Steam工坊/独立子目录";
         } else {
             entry.defaultModSubdir = @"Mods";
@@ -271,6 +276,59 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         return;
     }
 
+    // 4d. Stardew Valley (SVMono + SMAPI 4.5.2: cv.o.stardew.* -> lowercase Documents/mods on case-sensitive iOS APFS!)
+    if ([bid containsString:@"stardew"] ||
+        [combined containsString:@"stardew"] ||
+        [combined containsString:@"星露谷"] ||
+        [combined containsString:@"svmono"]) {
+        entry.defaultAdapter = LCMHModAdapterModSubfolder;
+        entry.defaultNexusDomain = @"stardewvalley";
+        entry.defaultNexusGameName = @"Stardew Valley";
+        entry.defaultNexusGameId = 1303;
+        entry.defaultGameBananaGameId = 6129;
+        entry.defaultGameBananaGameName = @"Stardew Valley";
+        entry.defaultSteamAppId = 413150;
+        entry.defaultSteamGameName = @"Stardew Valley";
+        entry.defaultHasSteamWorkshop = NO;
+        entry.defaultModSubdir = @"mods";
+        entry.engineBadge = @"星露谷物语 (SVMono/SMAPI) · 双向同步/独立子目录";
+        return;
+    }
+
+    // 4e. Eternum (Ren'Py 8.3.4 iOS shell: com.caribdis.eternum -> Documents/game overlay)
+    if ([bid containsString:@"eternum"] || [combined containsString:@"eternum"] || [combined containsString:@"永恒世界"]) {
+        entry.defaultAdapter = LCMHModAdapterGenericFolder;
+        entry.defaultModSubdir = @"game";
+        entry.engineBadge = @"永恒世界 (Ren'Py) · game 覆盖目录";
+        return;
+    }
+
+    // 4f. Verified Native Indie / VN / RPG Maker / xsystem4 iOS Ports
+    if ([bid containsString:@"imouto"] || [combined containsString:@"simplelifesister"] || [combined containsString:@"存在感薄弱的妹妹"]) {
+        entry.defaultAdapter = LCMHModAdapterGenericFolder;
+        entry.defaultModSubdir = @"mods";
+        entry.engineBadge = @"存在感薄弱的妹妹 (RPG Maker MZ) · 通用目录";
+        return;
+    }
+    if ([bid containsString:@"kaijuprincess"] || [combined containsString:@"kaijuprincess"] || [combined containsString:@"怪兽公主"]) {
+        entry.defaultAdapter = LCMHModAdapterGenericFolder;
+        entry.defaultModSubdir = @"mods";
+        entry.engineBadge = @"怪兽公主 · 通用目录";
+        return;
+    }
+    if ([bid containsString:@"dohna"] || [combined containsString:@"dohnadohna"] || [combined containsString:@"多娜多娜"]) {
+        entry.defaultAdapter = LCMHModAdapterGenericFolder;
+        entry.defaultModSubdir = @"mods";
+        entry.engineBadge = @"多娜多娜 (xsystem4) · 通用目录";
+        return;
+    }
+    if ([bid containsString:@"ayuurei"] || [combined containsString:@"ayuurei"] || [combined containsString:@"啊幽灵"]) {
+        entry.defaultAdapter = LCMHModAdapterGenericFolder;
+        entry.defaultModSubdir = @"mods";
+        entry.engineBadge = @"啊幽灵 · 通用目录";
+        return;
+    }
+
     // 5. Known multiplatform / Switch / PC-port titles (auto-matched by name or Switch Title ID)
     typedef struct {
         const char *needle;
@@ -302,9 +360,19 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         {"0100a250097f0000", "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
         {"fighterz",         "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
         {"龙珠",              "dragonballfighterz",  "Dragon Ball FighterZ",  2310,  6246,  678950, NO,  "mods/romfs", NO},
-        {"01003b7023a12000", "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
+        {"01004a4010fea000", "bayonetta3",          "Bayonetta 3",              0, 17202,       0, NO,  "mods/romfs", NO},
+        {"bayonetta3",       "bayonetta3",          "Bayonetta 3",              0, 17202,       0, NO,  "mods/romfs", NO},
+        {"bayo3",            "bayonetta3",          "Bayonetta 3",              0, 17202,       0, NO,  "mods/romfs", NO},
+        {"猎天使魔女3",        "bayonetta3",          "Bayonetta 3",              0, 17202,       0, NO,  "mods/romfs", NO},
         {"01005e9023a14000", "atelierryza2",        "Atelier Ryza 2",           0,     0, 1257290, NO,  "mods/romfs", NO},
+        {"ryza2",            "atelierryza2",        "Atelier Ryza 2",           0,     0, 1257290, NO,  "mods/romfs", NO},
+        {"ryza 2",           "atelierryza2",        "Atelier Ryza 2",           0,     0, 1257290, NO,  "mods/romfs", NO},
+        {"莱莎2",             "atelierryza2",        "Atelier Ryza 2",           0,     0, 1257290, NO,  "mods/romfs", NO},
         {"0100729023a18000", "atelierryza3",        "Atelier Ryza 3",           0,     0, 1999770, NO,  "mods/romfs", NO},
+        {"ryza3",            "atelierryza3",        "Atelier Ryza 3",           0,     0, 1999770, NO,  "mods/romfs", NO},
+        {"ryza 3",           "atelierryza3",        "Atelier Ryza 3",           0,     0, 1999770, NO,  "mods/romfs", NO},
+        {"莱莎3",             "atelierryza3",        "Atelier Ryza 3",           0,     0, 1999770, NO,  "mods/romfs", NO},
+        {"01003b7023a12000", "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
         {"ryza",             "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
         {"莱莎",              "atelierryza",         "Atelier Ryza",          3120,     0, 1121560, NO,  "mods/romfs", NO},
         {"0100b0701aa78000", "fatesamurairemnant",  "Fate/Samurai Remnant",     0,     0, 1902690, NO,  "mods/romfs", NO},
@@ -313,18 +381,39 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
         {"0100cd4012dca000", "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
         {"sangokushi14",     "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
         {"三国志14",          "romancetk14",         "ROMANCE OF THE THREE KINGDOMS XIV", 0, 0, 872410, NO, "mods/romfs", NO},
+        {"oxygennotincluded","oxygennotincluded",   "Oxygen Not Included",   2665,     0,  457140, YES, "mods",       YES},
+        {"oxygen not included","oxygennotincluded", "Oxygen Not Included",   2665,     0,  457140, YES, "mods",       YES},
+        {"oni-ios",          "oxygennotincluded",   "Oxygen Not Included",   2665,     0,  457140, YES, "mods",       YES},
+        {"缺氧",              "oxygennotincluded",   "Oxygen Not Included",   2665,     0,  457140, YES, "mods",       YES},
+        {"brotato",          "brotato",             "Brotato",               5144,     0, 1942280, YES, "mods",       YES},
+        {"土豆兄弟",          "brotato",             "Brotato",               5144,     0, 1942280, YES, "mods",       YES},
+        {"bindingofisaac",   "thebindingofisaacrebirth", "The Binding of Isaac: Rebirth", 1314, 0, 250900, YES, "mods", YES},
+        {"isaac",            "thebindingofisaacrebirth", "The Binding of Isaac: Rebirth", 1314, 0, 250900, YES, "mods", YES},
+        {"以撒",              "thebindingofisaacrebirth", "The Binding of Isaac: Rebirth", 1314, 0, 250900, YES, "mods", YES},
+        {"prototypef",       "prototype",           "Prototype",              774,     0,   10150, NO,  "mods",       NO},
+        {"虐杀原形",          "prototype",           "Prototype",              774,     0,   10150, NO,  "mods",       NO},
         {"slaythespire",     "slaythespire",        "Slay the Spire",        2342,  7526,  646570, YES, "mods",       YES},
         {"杀戮尖塔",          "slaythespire",        "Slay the Spire",        2342,  7526,  646570, YES, "mods",       YES},
-        {"stardew",          "stardewvalley",       "Stardew Valley",        1303,  6129,  413150, NO,  "Mods",       YES},
-        {"星露谷",            "stardewvalley",       "Stardew Valley",        1303,  6129,  413150, NO,  "Mods",       YES},
+        {"silksong",         "hollowknightsilksong","Hollow Knight: Silksong",  0,     0, 1030300, NO,  "mods",       YES},
+        {"丝之歌",            "hollowknightsilksong","Hollow Knight: Silksong",  0,     0, 1030300, NO,  "mods",       YES},
         {"hollowknight",     "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
         {"hollow knight",    "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
         {"空洞骑士",          "hollowknight",        "Hollow Knight",         2490,  6136,  367520, NO,  "mods",       YES},
         {"balatro",          "balatro",             "Balatro",               6193,     0, 2379780, NO,  "Mods",       YES},
+        {"persona3reload",   "persona3reload",      "Persona 3 Reload",         0, 19665, 2161700, NO,  "mods",       YES},
+        {"persona 3 reload", "persona3reload",      "Persona 3 Reload",         0, 19665, 2161700, NO,  "mods",       YES},
+        {"女神异闻录3",        "persona3reload",      "Persona 3 Reload",         0, 19665, 2161700, NO,  "mods",       YES},
+        {"persona5",         "persona5royal",       "Persona 5 Royal",       4945, 16951, 1687950, NO,  "mods/romfs", NO},
+        {"hades2",           "hades2",              "Hades II",                 0,     0, 1145350, NO,  "mods",       YES},
+        {"hades ii",         "hades2",              "Hades II",                 0,     0, 1145350, NO,  "mods",       YES},
+        {"哈迪斯2",           "hades2",              "Hades II",                 0,     0, 1145350, NO,  "mods",       YES},
+        {"hades",            "hades",               "Hades",                 3363,     0, 1145360, NO,  "mods",       YES},
+        {"哈迪斯",            "hades",               "Hades",                 3363,     0, 1145360, NO,  "mods",       YES},
+        {"subnautica",       "subnautica",          "Subnautica",            1155,     0,  264710, NO,  "mods",       YES},
+        {"深海迷航",          "subnautica",          "Subnautica",            1155,     0,  264710, NO,  "mods",       YES},
         {"skyrim",           "skyrimspecialedition","Skyrim Special Edition",1704,     0,   72850, YES, "mods",       YES},
         {"witcher",          "witcher3",            "The Witcher 3",          952,     0,  292030, YES, "mods",       YES},
         {"cyberpunk",        "cyberpunk2077",       "Cyberpunk 2077",        3333,     0, 1091500, NO,  "mods",       NO},
-        {"persona5",         "persona5royal",       "Persona 5 Royal",       4945, 16951, 1687950, NO,  "mods/romfs", NO},
         {"terraria",         "terraria",            "Terraria",               208,     0,  105600, YES, "mods",       YES},
         {"泰拉瑞亚",          "terraria",            "Terraria",               208,     0,  105600, YES, "mods",       YES},
         {"dontstarve",       "dontstarvetogether",  "Don't Starve Together",  854,     0,  322330, YES, "mods",       YES},
