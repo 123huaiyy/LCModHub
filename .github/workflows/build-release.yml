@@ -54,21 +54,21 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（星露谷内置 N 网/SMAPI 双向对接 · 全游戏适配扩展 · Unicode 安全命名）
+          ## LCModHub __TAG__（已装 Mod 开关齐排修复 · N网/香蕉网完整简介读取与前置自动提取）
 
           独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4` + `libzstd 1.5.6`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态，原生支持 LiveContainer Ultimate-ThemeMod 宿主级一键开关）。
 
           ### 本版核心更新 (__TAG__)
-          - **🌾 星露谷物语（Stardew Valley iOS / SMAPI）深度双向对接**：
-            - 修复 iOS APFS 大小写敏感导致的 `Documents/Mods` 路径错位问题，统一对齐到 SMAPI 实际读取的 `Documents/mods`。
-            - 新增与星露谷内置 N 网工坊的双向元数据同步（`Documents/.lcmodhub_bridge.json`、`Documents/mods_control.json`、`.sv_installed_meta.json`）：无论在 LCModHub 还是游戏内工坊安装、启用、禁用或卸载 Mod，双方均可自动识别与同步。
-            - 新增 Unicode 安全目录命名（`LCMHSanitizeModFolderName`），中文 Mod 名不再出现乱码或路径异常。
-          - **🎮 多游戏适配器全面扩展**：
-            - 新增/强化适配：怪物猎人崛起 A15（MHRise）、PRAGMATA、猎天使魔女 3、莱莎的炼金工房 1/2/3、边缘世界（RimWorld）、杀戮尖塔 2（StS2）、暗黑地牢、缺氧（ONI）、土豆兄弟（Brotato）、以撒的结合、虐杀原形、女神异闻录 3 Reload（P3R）、丝之歌（Silksong）、哈迪斯 1/2、深海迷航（Subnautica）、Eternum、SimpleLifeSister、怪兽公主（Kaiju Princess）、多娜多娜（Dohna Dohna）、爱幽雷（Ayuurei）等。
-          - **完整保留 v1.5.x 全部核心能力**：Steam 创意工坊官方 SteamPipe 协议直连与正版校验、N网/香蕉网/GitHub/Thunderstore/Modrinth/3DM 全站浏览、类 Motrix 多线程断点续传下载器、Mod 体检与一键自愈、LiveContainer Ultimate-ThemeMod 原生宿主开关（`LCUltimateBuiltInModHubEnabled`）。
+          - **📐 修复「已装 Mod」列表右侧开关不对齐问题**：
+            - 将 `LCMHInstalledModCell` 开关切换为 `UITableViewCell.accessoryView` 原生右对齐列，并为长中英文标题/路径配置低水平抗压缩优先级与安全裁剪，彻底杜绝超长 Mod 名把开关顶出右侧卡片边界的现象，所有行的开启键严格对齐成一整排。
+          - **📖 全新 Mod 完整简介阅读与前置依赖提取**：
+            - 详情页自动拉取 NexusMods 完整正文简介（`description`）与香蕉网正文说明，自动清理 BBCode / HTML 标签并排版呈现；支持页内展开/收起及 **全屏可选中阅读（支持长按直接调用 iOS 系统「翻译」与一键复制全文）**。
+            - **前置依赖双向核对 + 简介提及自动提取**：同时解析 Nexus 官方 `modRequirements`（含作者备注 `notes` 与站外依赖链接）以及**简介正文中作者提到的前置说明与 Nexus Mod 链接**；自动比对本机已装 Mod 状态，点击前置可直接跳转至该前置 Mod 详情页安装。
+            - 修复 NexusMods GraphQL v2 按 `modId` 查询必须携带 `gameId` 的协议限制，并支持工坊搜索框直接输入 Mod 数字 ID 或粘贴 N 网链接直达。
+          - **完整保留 v1.6.0 全部能力**：星露谷 `Documents/mods` 双向对接、Unicode 安全命名、多游戏适配扩展、Steam 创意工坊官方 SteamPipe 协议与类 Motrix 多线程下载器。
 
           ### 包含文件
-          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 18 组宿主端到端单元测试通过）
+          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 19 组宿主端到端单元测试通过）
           - `SHA256SUMS.txt`：SHA-256 校验和
           EOF
           sed "s/^          //; s/__TAG__/${TAG}/g" dist/release_notes.raw.md > dist/release_notes.md

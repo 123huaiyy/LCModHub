@@ -9,13 +9,89 @@
 #import "LCMHSteamAuthVC.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
+#pragma mark - Fullscreen Selectable Mod Description Reader (Supports iOS Native Translate & Copy)
+
+@interface LCMHModDescriptionReaderVC : UIViewController
+@property (nonatomic, copy) NSString *modTitleText;
+@property (nonatomic, copy) NSString *bodyText;
+@end
+
+@implementation LCMHModDescriptionReaderVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.title = self.modTitleText.length > 0 ? self.modTitleText : @"Mod 完整简介";
+
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                                                             style:UIBarButtonItemStylePlain
+                                                                            target:self
+                                                                            action:@selector(closeTapped)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"复制全文"
+                                                                              style:UIBarButtonItemStylePlain
+                                                                             target:self
+                                                                             action:@selector(copyAllTapped)];
+
+    UITextView *tv = [UITextView new];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.dataDetectorTypes = UIDataDetectorTypeLink;
+    tv.alwaysBounceVertical = YES;
+    tv.backgroundColor = UIColor.systemBackgroundColor;
+    tv.textContainerInset = UIEdgeInsetsMake(16, 16, 28, 16);
+
+    NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+    ps.lineSpacing = 5.0;
+    ps.paragraphSpacing = 8.0;
+    NSAttributedString *attr = [[NSAttributedString alloc] initWithString:(self.bodyText ?: @"")
+                                                               attributes:@{
+        NSFontAttributeName: [UIFont systemFontOfSize:14.5],
+        NSForegroundColorAttributeName: UIColor.labelColor,
+        NSParagraphStyleAttributeName: ps,
+    }];
+    tv.attributedText = attr;
+    [self.view addSubview:tv];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+}
+
+- (void)closeTapped {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)copyAllTapped {
+    UIPasteboard.generalPasteboard.string = self.bodyText ?: @"";
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"已复制完整简介"
+                                                                message:@"简介全文已复制到剪贴板；在阅读页长按任意英文段落也可直接调用 iOS 系统「翻译」。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - LCMHNexusModDetailVC
+
+typedef NS_ENUM(NSInteger, LCMHDetailSectionType) {
+    LCMHDetailSectionRequirements = 0,
+    LCMHDetailSectionDescription = 1,
+    LCMHDetailSectionFiles = 2,
+};
 
 @interface LCMHNexusModDetailVC () <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) LCMHNexusModItem *modItem;
 @property (nonatomic, strong) LCMHGameEntry *targetGame;
 @property (nonatomic, strong) NSArray<LCMHNexusModFile *> *files;
+@property (nonatomic, strong) NSArray<LCMHModRecord *> *installedModsCache;
 @property (nonatomic, assign) BOOL loadingFiles;
+@property (nonatomic, assign) BOOL loadingDetails;
+@property (nonatomic, assign) BOOL descriptionExpanded;
 @property (nonatomic, copy, nullable) NSString *loadError;
 
 @property (nonatomic, strong) UITableView *tableView;
@@ -32,6 +108,7 @@
         _modItem = modItem;
         _targetGame = targetGame;
         _files = @[];
+        _installedModsCache = @[];
     }
     return self;
 }
@@ -48,10 +125,12 @@
         default: self.title = @"N 网 Mod 详情"; break;
     }
 
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
-                                                                             style:UIBarButtonItemStylePlain
-                                                                            target:self
-                                                                            action:@selector(closeTapped)];
+    if (!self.navigationController || self.navigationController.viewControllers.firstObject == self) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                                                                 style:UIBarButtonItemStylePlain
+                                                                                target:self
+                                                                                action:@selector(closeTapped)];
+    }
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"网页打开"
                                                                               style:UIBarButtonItemStylePlain
                                                                              target:self
@@ -72,8 +151,16 @@
         [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
     ]];
 
+    self.installedModsCache = [[LCMHModManager sharedManager] modsForGameKey:self.targetGame.gameKey] ?: @[];
     [self buildHeaderView];
+    [self loadModFullDetails];
     [self loadModFiles];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.installedModsCache = [[LCMHModManager sharedManager] modsForGameKey:self.targetGame.gameKey] ?: @[];
+    [self.tableView reloadData];
 }
 
 - (void)buildHeaderView {
@@ -193,6 +280,50 @@
     }];
 }
 
+- (void)loadModFullDetails {
+    if (self.modItem.source == LCMHWorkshopSourceNexus && self.modItem.modId > 0) {
+        if (self.modItem.fullDescription.length > 0) {
+            self.loadingDetails = NO;
+            return;
+        }
+        self.loadingDetails = YES;
+        LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
+        __weak typeof(self) weakSelf = self;
+        [[LCMHNexusClient sharedClient] fetchModDetailsForDomain:self.modItem.gameDomain
+                                                          gameId:self.modItem.gameId
+                                                           modId:self.modItem.modId
+                                                   targetAdapter:ad
+                                                      completion:^(LCMHNexusModItem *detailed, NSError *error) {
+            if (!weakSelf) return;
+            weakSelf.loadingDetails = NO;
+            if (detailed) {
+                if (detailed.fullDescription.length > 0) weakSelf.modItem.fullDescription = detailed.fullDescription;
+                if (detailed.summary.length > 0 && weakSelf.modItem.summary.length == 0) weakSelf.modItem.summary = detailed.summary;
+                if (detailed.requirements.count > 0) weakSelf.modItem.requirements = detailed.requirements;
+                if (detailed.requiredModNames.count > 0) weakSelf.modItem.requiredModNames = detailed.requiredModNames;
+                if (detailed.descriptionRequirementHints.count > 0) weakSelf.modItem.descriptionRequirementHints = detailed.descriptionRequirementHints;
+                if (detailed.pictureUrl.length > 0 && weakSelf.modItem.pictureUrl.length == 0) {
+                    weakSelf.modItem.pictureUrl = detailed.pictureUrl;
+                    [[LCMHNexusClient sharedClient] loadThumbnailURL:detailed.pictureUrl completion:^(UIImage *image) {
+                        if (image) weakSelf.bannerImageView.image = image;
+                    }];
+                }
+            }
+            [weakSelf.tableView reloadData];
+        }];
+    } else if (self.modItem.source == LCMHWorkshopSourceGameBanana) {
+        // Full description arrives together with fetchGameBananaFilesForModId:
+        self.loadingDetails = (self.modItem.fullDescription.length == 0);
+    } else {
+        if (self.modItem.fullDescription.length == 0 && self.modItem.summary.length > 0) {
+            NSString *fmt = [LCMHNexusClient formatModDescription:self.modItem.summary];
+            self.modItem.fullDescription = fmt;
+            self.modItem.descriptionRequirementHints = [LCMHNexusClient extractRequirementHintsFromFormattedDescription:fmt];
+        }
+        self.loadingDetails = NO;
+    }
+}
+
 - (void)loadModFiles {
     self.loadingFiles = YES;
     self.loadError = nil;
@@ -285,6 +416,14 @@
                                                        targetAdapter:ad
                                                           completion:^(NSArray<LCMHNexusModFile *> *files, NSString *fullSummary, NSError *error) {
             weakSelf.loadingFiles = NO;
+            weakSelf.loadingDetails = NO;
+            if (fullSummary.length > 0) {
+                NSString *fmt = [LCMHNexusClient formatModDescription:fullSummary];
+                if (fmt.length > 0) {
+                    weakSelf.modItem.fullDescription = fmt;
+                    weakSelf.modItem.descriptionRequirementHints = [LCMHNexusClient extractRequirementHintsFromFormattedDescription:fmt];
+                }
+            }
             if (error) weakSelf.loadError = error.localizedDescription;
             else weakSelf.files = files ?: @[];
             [weakSelf.tableView reloadData];
@@ -579,18 +718,259 @@
     [self presentViewController:ac animated:YES completion:nil];
 }
 
+#pragma mark - Requirements & Description Helpers
+
+- (NSArray<NSNumber *> *)activeSections {
+    NSMutableArray<NSNumber *> *secs = [NSMutableArray array];
+    if (self.modItem.requirements.count > 0 || self.modItem.descriptionRequirementHints.count > 0) {
+        [secs addObject:@(LCMHDetailSectionRequirements)];
+    }
+    [secs addObject:@(LCMHDetailSectionDescription)];
+    [secs addObject:@(LCMHDetailSectionFiles)];
+    return secs;
+}
+
+- (LCMHDetailSectionType)sectionTypeForIndex:(NSInteger)section {
+    NSArray<NSNumber *> *secs = [self activeSections];
+    if (section < 0 || section >= (NSInteger)secs.count) return LCMHDetailSectionFiles;
+    return (LCMHDetailSectionType)secs[(NSUInteger)section].integerValue;
+}
+
+- (NSString *)displayDescriptionText {
+    if (self.modItem.fullDescription.length > 0) return self.modItem.fullDescription;
+    if (self.modItem.summary.length > 0) return [LCMHNexusClient formatModDescription:self.modItem.summary];
+    return @"";
+}
+
+- (nullable NSString *)installedStatusForRequirement:(LCMHNexusRequirementItem *)req {
+    if (!req) return nil;
+    NSString *dom = (self.modItem.gameDomain ?: self.targetGame.defaultNexusDomain ?: @"").lowercaseString;
+    if (([dom isEqualToString:@"stardewvalley"] || self.modItem.gameId == 1303) &&
+        [req.modName.lowercaseString containsString:@"smapi"]) {
+        return @"已内置 SMAPI 4.5.2（无需重复安装）";
+    }
+    NSString *reqLow = req.modName.lowercaseString;
+    NSString *reqCompact = [reqLow stringByReplacingOccurrencesOfString:@" " withString:@""];
+    for (LCMHModRecord *rec in self.installedModsCache) {
+        if (req.modId > 0 && rec.nexusModId == req.modId) {
+            return [NSString stringWithFormat:@"本机已安装「%@」", rec.name];
+        }
+        NSString *recLow = (rec.name ?: @"").lowercaseString;
+        if (reqLow.length >= 4 && ([recLow containsString:reqLow] || (recLow.length >= 4 && [reqLow containsString:recLow]))) {
+            return [NSString stringWithFormat:@"本机已检测到「%@」", rec.name];
+        }
+        for (NSString *uid in rec.smapiUniqueIds) {
+            if (reqCompact.length >= 4 && [uid.lowercaseString containsString:reqCompact]) {
+                return [NSString stringWithFormat:@"本机已检测到「%@」", rec.name];
+            }
+        }
+    }
+    return nil;
+}
+
+- (void)openFullDescriptionReader {
+    NSString *body = [self displayDescriptionText];
+    if (body.length == 0) return;
+    LCMHModDescriptionReaderVC *reader = [LCMHModDescriptionReaderVC new];
+    reader.modTitleText = self.modItem.name;
+    reader.bodyText = body;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:reader];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)openRequirementItem:(LCMHNexusRequirementItem *)req {
+    if (!req) return;
+    if (!req.externalRequirement && req.modId > 0) {
+        NSString *dom = req.gameDomain.length > 0 ? req.gameDomain : self.modItem.gameDomain;
+        NSInteger gid = req.gameId > 0 ? req.gameId : self.modItem.gameId;
+        LCMHModAdapterType ad = [[LCMHModManager sharedManager] effectiveAdapterForGame:self.targetGame];
+        [self showProgressAlertTitle:@"正在读取前置 Mod 详情…" message:req.modName];
+        __weak typeof(self) weakSelf = self;
+        [[LCMHNexusClient sharedClient] fetchModDetailsForDomain:dom
+                                                          gameId:gid
+                                                           modId:req.modId
+                                                   targetAdapter:ad
+                                                      completion:^(LCMHNexusModItem *targetMod, NSError *error) {
+            if (!weakSelf) return;
+            [weakSelf dismissProgressAlertWithCompletion:^{
+                if (!targetMod) {
+                    if (req.url.length > 0) {
+                        NSURL *u = [NSURL URLWithString:req.url];
+                        if (u) {
+                            [weakSelf presentWebDownloaderForURL:u expectedFileName:nil fileVersion:nil];
+                            return;
+                        }
+                    }
+                    [weakSelf showAlertTitle:@"无法加载前置 Mod" message:error.localizedDescription ?: @"请尝试点击右上角网页打开查看。"];
+                    return;
+                }
+                LCMHNexusModDetailVC *vc = [[LCMHNexusModDetailVC alloc] initWithModItem:targetMod targetGame:weakSelf.targetGame];
+                vc.onModInstalled = weakSelf.onModInstalled;
+                if (weakSelf.navigationController) {
+                    [weakSelf.navigationController pushViewController:vc animated:YES];
+                } else {
+                    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+                    [weakSelf presentViewController:nav animated:YES completion:nil];
+                }
+            }];
+        }];
+        return;
+    }
+    if (req.url.length > 0) {
+        NSURL *u = [NSURL URLWithString:req.url];
+        if (u) [self presentWebDownloaderForURL:u expectedFileName:nil fileVersion:nil];
+    }
+}
+
 #pragma mark - UITableView
 
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return (NSInteger)[self activeSections].count;
+}
+
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return [NSString stringWithFormat:@"可下载文件 (%lu)", (unsigned long)self.files.count];
+    switch ([self sectionTypeForIndex:section]) {
+        case LCMHDetailSectionRequirements:
+            return [NSString stringWithFormat:@"前置依赖与简介提及 (%lu)", (unsigned long)self.modItem.requirements.count];
+        case LCMHDetailSectionDescription:
+            return @"Mod 完整简介（可展开 / 全屏长按翻译）";
+        case LCMHDetailSectionFiles:
+        default:
+            return [NSString stringWithFormat:@"可下载文件 (%lu)", (unsigned long)self.files.count];
+    }
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (self.loadingFiles || self.loadError || self.files.count == 0) return 1;
-    return (NSInteger)self.files.count;
+    switch ([self sectionTypeForIndex:section]) {
+        case LCMHDetailSectionRequirements: {
+            NSInteger count = (NSInteger)self.modItem.requirements.count;
+            if (self.modItem.descriptionRequirementHints.count > 0) count += 1;
+            return MAX(1, count);
+        }
+        case LCMHDetailSectionDescription: {
+            NSString *desc = [self displayDescriptionText];
+            if (self.loadingDetails && desc.length == 0) return 1;
+            if (desc.length == 0) return 1;
+            return (desc.length > 260) ? 3 : 2;
+        }
+        case LCMHDetailSectionFiles:
+        default:
+            if (self.loadingFiles || self.loadError || self.files.count == 0) return 1;
+            return (NSInteger)self.files.count;
+    }
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    LCMHDetailSectionType secType = [self sectionTypeForIndex:indexPath.section];
+
+    if (secType == LCMHDetailSectionRequirements) {
+        NSInteger reqCount = (NSInteger)self.modItem.requirements.count;
+        if (indexPath.row < reqCount) {
+            static NSString *reqRid = @"LCMHReqCellV1";
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:reqRid];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:reqRid];
+            LCMHNexusRequirementItem *req = self.modItem.requirements[(NSUInteger)indexPath.row];
+            NSString *installedMsg = [self installedStatusForRequirement:req];
+
+            cell.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+            cell.textLabel.numberOfLines = 2;
+            NSString *prefix = req.fromDescription ? @"[简介提及] " : (req.externalRequirement ? @"[站外前置] " : @"");
+            cell.textLabel.text = [NSString stringWithFormat:@"%@%@", prefix, req.modName];
+
+            NSMutableArray<NSString *> *parts = [NSMutableArray array];
+            if (installedMsg.length > 0) [parts addObject:installedMsg];
+            else if (req.fromDescription) [parts addObject:@"点击查看该关联 / 前置 Mod 详情"];
+            else if (req.externalRequirement) [parts addObject:@"站外依赖 · 点击打开链接"];
+            else [parts addObject:@"建议先安装此前置 · 点击直达"];
+            if (req.notes.length > 0 && !req.fromDescription) {
+                [parts addObject:[NSString stringWithFormat:@"作者说明：%@", req.notes]];
+            }
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+            cell.detailTextLabel.numberOfLines = 3;
+            cell.detailTextLabel.textColor = installedMsg.length > 0 ? UIColor.systemGreenColor : UIColor.secondaryLabelColor;
+            cell.detailTextLabel.text = [parts componentsJoinedByString:@"\n"];
+
+            if (installedMsg.length > 0) {
+                cell.imageView.image = [UIImage systemImageNamed:@"checkmark.circle.fill"];
+                cell.imageView.tintColor = UIColor.systemGreenColor;
+            } else if (req.fromDescription || req.externalRequirement) {
+                cell.imageView.image = [UIImage systemImageNamed:@"link.circle.fill"];
+                cell.imageView.tintColor = UIColor.systemTealColor;
+            } else {
+                cell.imageView.image = [UIImage systemImageNamed:@"exclamationmark.triangle.fill"];
+                cell.imageView.tintColor = UIColor.systemOrangeColor;
+            }
+            cell.accessoryType = ((req.modId > 0 && !req.externalRequirement) || req.url.length > 0)
+                ? UITableViewCellAccessoryDisclosureIndicator
+                : UITableViewCellAccessoryNone;
+            return cell;
+        } else {
+            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            cell.imageView.image = [UIImage systemImageNamed:@"doc.text.magnifyingglass"];
+            cell.imageView.tintColor = UIColor.systemOrangeColor;
+            cell.textLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
+            cell.textLabel.textColor = UIColor.systemOrangeColor;
+            cell.textLabel.text = @"📝 简介中的前置 / 依赖提示";
+            cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5];
+            cell.detailTextLabel.textColor = UIColor.labelColor;
+            cell.detailTextLabel.numberOfLines = 0;
+            NSMutableArray<NSString *> *bullets = [NSMutableArray array];
+            for (NSString *h in self.modItem.descriptionRequirementHints) {
+                [bullets addObject:[NSString stringWithFormat:@"• %@", h]];
+            }
+            cell.detailTextLabel.text = [bullets componentsJoinedByString:@"\n"];
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
+    }
+
+    if (secType == LCMHDetailSectionDescription) {
+        NSString *desc = [self displayDescriptionText];
+        if (self.loadingDetails && desc.length == 0) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            c.textLabel.text = @"正在拉取完整简介与前置信息…";
+            c.textLabel.textColor = UIColor.secondaryLabelColor;
+            c.textLabel.font = [UIFont systemFontOfSize:13.5];
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+            return c;
+        }
+        if (desc.length == 0) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            c.textLabel.text = @"（作者未提供详细简介，可点右上角「网页打开」查看）";
+            c.textLabel.textColor = UIColor.secondaryLabelColor;
+            c.textLabel.font = [UIFont systemFontOfSize:13];
+            c.textLabel.numberOfLines = 0;
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+            return c;
+        }
+        if (indexPath.row == 0) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            c.textLabel.font = [UIFont systemFontOfSize:13.5];
+            c.textLabel.textColor = UIColor.labelColor;
+            c.textLabel.numberOfLines = self.descriptionExpanded ? 0 : 10;
+            c.textLabel.text = desc;
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+            return c;
+        }
+        if (indexPath.row == 1) {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            c.imageView.image = [UIImage systemImageNamed:@"book.pages.fill"];
+            c.imageView.tintColor = UIColor.systemTealColor;
+            c.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+            c.textLabel.textColor = UIColor.systemTealColor;
+            c.textLabel.text = @"全屏阅读完整简介（可长按系统翻译 / 复制）";
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return c;
+        }
+        UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        c.textLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+        c.textLabel.textColor = UIColor.systemBlueColor;
+        c.textLabel.textAlignment = NSTextAlignmentCenter;
+        c.textLabel.text = self.descriptionExpanded ? @"收起简介 ▲" : @"在此展开全部简介 ▼";
+        return c;
+    }
+
     if (self.loadingFiles) {
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         c.textLabel.text = @"正在加载文件列表…";
@@ -640,6 +1020,30 @@
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    LCMHDetailSectionType secType = [self sectionTypeForIndex:indexPath.section];
+
+    if (secType == LCMHDetailSectionRequirements) {
+        NSInteger reqCount = (NSInteger)self.modItem.requirements.count;
+        if (indexPath.row < reqCount) {
+            [self openRequirementItem:self.modItem.requirements[(NSUInteger)indexPath.row]];
+        } else {
+            [self openFullDescriptionReader];
+        }
+        return;
+    }
+
+    if (secType == LCMHDetailSectionDescription) {
+        NSString *desc = [self displayDescriptionText];
+        if (desc.length == 0) return;
+        if (indexPath.row == 1) {
+            [self openFullDescriptionReader];
+        } else if (indexPath.row == 2) {
+            self.descriptionExpanded = !self.descriptionExpanded;
+            [tableView reloadSections:[NSIndexSet indexSetWithIndex:(NSUInteger)indexPath.section] withRowAnimation:UITableViewRowAnimationAutomatic];
+        }
+        return;
+    }
+
     if (self.loadError) { [self loadModFiles]; return; }
     if (self.loadingFiles || indexPath.row >= (NSInteger)self.files.count) return;
     [self confirmAndDownloadFile:self.files[(NSUInteger)indexPath.row]];

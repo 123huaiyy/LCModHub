@@ -37,6 +37,17 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
 @property (nonatomic, assign) NSInteger modCount;
 @end
 
+@interface LCMHNexusRequirementItem : NSObject
+@property (nonatomic, assign) NSInteger modId;
+@property (nonatomic, assign) NSInteger gameId;
+@property (nonatomic, copy, nullable) NSString *gameDomain;
+@property (nonatomic, copy) NSString *modName;
+@property (nonatomic, copy, nullable) NSString *notes;
+@property (nonatomic, assign) BOOL externalRequirement;
+@property (nonatomic, copy, nullable) NSString *url;
+@property (nonatomic, assign) BOOL fromDescription; // YES if parsed from description links rather than official modRequirements
+@end
+
 @interface LCMHNexusModItem : NSObject
 @property (nonatomic, assign) LCMHWorkshopSource source;
 @property (nonatomic, assign) NSInteger modId;
@@ -44,9 +55,12 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
 @property (nonatomic, copy) NSString *gameDomain;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *summary;
+@property (nonatomic, copy, nullable) NSString *fullDescription;
 @property (nonatomic, copy) NSString *author;
 @property (nonatomic, copy, nullable) NSString *categoryName;
 @property (nonatomic, copy) NSArray<NSString *> *requiredModNames;
+@property (nonatomic, copy) NSArray<LCMHNexusRequirementItem *> *requirements;
+@property (nonatomic, copy) NSArray<NSString *> *descriptionRequirementHints;
 @property (nonatomic, copy, nullable) NSString *pictureUrl;
 @property (nonatomic, copy, nullable) NSString *profileUrl;
 @property (nonatomic, copy, nullable) NSString *externalId;        // GitHub owner/repo, Modrinth project_id, Thunderstore full_name
@@ -108,10 +122,31 @@ typedef NS_ENUM(NSInteger, LCMHCompatLevel) {
                                  apiKey:(NSString *)apiKey
                              completion:(void (^)(NSURL * _Nullable downloadURL, NSError * _Nullable error))completion;
 
+/// Fetches full NexusMods description (BBCode/HTML cleaned), official requirements (with notes/URLs),
+/// and description-referenced prerequisite links/hints for a single mod. Uses gameId + modId filter per GraphQL v2 schema.
+- (void)fetchModDetailsForDomain:(nullable NSString *)gameDomain
+                          gameId:(NSInteger)gameId
+                           modId:(NSInteger)modId
+                   targetAdapter:(LCMHModAdapterType)adapter
+                      completion:(void (^)(LCMHNexusModItem * _Nullable modItem, NSError * _Nullable error))completion;
+
 /// Lightweight GraphQL lookup to backfill cover art for previously installed NexusMods entries.
 - (void)fetchPictureURLForDomain:(NSString *)gameDomain
                            modId:(NSInteger)modId
                       completion:(void (^)(NSString * _Nullable pictureUrl))completion;
+
+#pragma mark - Mod Description & Prerequisite Parsing
+/// Converts NexusMods BBCode / GameBanana HTML descriptions into clean, readable plain text.
++ (NSString *)formatModDescription:(nullable NSString *)rawText;
+
+/// Extracts NexusMods links referenced inside a mod's raw description (BBCode [url=...], HTML <a href=...>, or bare URLs).
++ (NSArray<LCMHNexusRequirementItem *> *)extractDescriptionLinkedRequirements:(nullable NSString *)rawText
+                                                                defaultDomain:(nullable NSString *)defaultDomain
+                                                                defaultGameId:(NSInteger)defaultGameId
+                                                                 excludeModId:(NSInteger)excludeModId;
+
+/// Scans formatted description text for prerequisite / dependency / requirement lines so users spot required mods immediately.
++ (NSArray<NSString *> *)extractRequirementHintsFromFormattedDescription:(nullable NSString *)formattedText;
 
 #pragma mark - GameBanana (REST API v11 — Zero API Key & Direct CDN Downloads)
 - (void)searchGameBananaGamesWithKeyword:(NSString *)keyword

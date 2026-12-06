@@ -6,11 +6,16 @@ static NSString * const kLCMHNexusGraphQLEndpoint = @"https://api.nexusmods.com/
 @implementation LCMHNexusGameItem
 @end
 
+@implementation LCMHNexusRequirementItem
+@end
+
 @implementation LCMHNexusModItem
 - (instancetype)init {
     self = [super init];
     if (self) {
         _requiredModNames = @[];
+        _requirements = @[];
+        _descriptionRequirementHints = @[];
         _compatBadgeText = @"";
         _compatReason = @"";
     }
@@ -97,6 +102,7 @@ didFinishDownloadingToURL:(NSURL *)location {
 @property (nonatomic, strong) NSURLSession *apiSession;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *thunderstoreCache;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSDate *> *thunderstoreCacheDates;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *domainGameIdCache;
 #if TARGET_OS_IPHONE
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *thumbCache;
 #endif
@@ -126,6 +132,23 @@ didFinishDownloadingToURL:(NSURL *)location {
         _apiSession = [NSURLSession sessionWithConfiguration:cfg];
         _thunderstoreCache = [NSMutableDictionary dictionary];
         _thunderstoreCacheDates = [NSMutableDictionary dictionary];
+        _domainGameIdCache = [@{
+            @"stardewvalley": @1303,
+            @"monsterhunterrise": @4095,
+            @"rimworld": @424,
+            @"slaythespire2": @8916,
+            @"slaythespire": @2376,
+            @"hollowknight": @2490,
+            @"darkestdungeon": @804,
+            @"oxygennotincluded": @2665,
+            @"subnautica": @1155,
+            @"hades": @3466,
+            @"hades2": @6388,
+            @"persona3reload": @6120,
+            @"brotato": @4843,
+            @"bindingofisaacrebirth": @1356,
+            @"bayonetta3": @5115,
+        } mutableCopy];
 
 #if TARGET_OS_IPHONE
         _thumbCache = [NSCache new];
@@ -610,6 +633,30 @@ static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Null
     }
 
     NSString *trimmed = [keyword stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    // Direct Nexus Mod ID or URL shortcut (e.g. "3753" or "https://www.nexusmods.com/stardewvalley/mods/3753")
+    if (trimmed.length > 0 && offset == 0) {
+        NSInteger directId = 0;
+        NSString *directDomain = gameDomain;
+        NSRegularExpression *pureDigits = [NSRegularExpression regularExpressionWithPattern:@"^\\d{1,8}$" options:0 error:nil];
+        if ([pureDigits firstMatchInString:trimmed options:0 range:NSMakeRange(0, trimmed.length)]) {
+            directId = trimmed.integerValue;
+        } else {
+            NSRegularExpression *urlRx = [NSRegularExpression regularExpressionWithPattern:@"nexusmods\\.com/([a-z0-9_-]+)/mods/(\\d+)" options:NSRegularExpressionCaseInsensitive error:nil];
+            NSTextCheckingResult *m = [urlRx firstMatchInString:trimmed options:0 range:NSMakeRange(0, trimmed.length)];
+            if (m) {
+                directDomain = [trimmed substringWithRange:[m rangeAtIndex:1]];
+                directId = [[trimmed substringWithRange:[m rangeAtIndex:2]] integerValue];
+            }
+        }
+        if (directId > 0) {
+            [self fetchModDetailsForDomain:directDomain gameId:0 modId:directId targetAdapter:adapter completion:^(LCMHNexusModItem *modItem, NSError *error) {
+                if (modItem) completion(@[modItem], 1, nil);
+                else completion(@[], 0, error);
+            }];
+            return;
+        }
+    }
+
     NSString *nameFilter = trimmed.length > 0
         ? [NSString stringWithFormat:@", name: [{ value: \"%@\", op: WILDCARD }]", LCMHEscapeGraphQLString(trimmed)]
         : @"";
@@ -618,9 +665,9 @@ static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Null
     if (sortMode == LCMHNexusSortDownloads) sortField = @"downloads";
     else if (sortMode == LCMHNexusSortUpdated) sortField = @"updatedAt";
 
-    // Fetch modCategory & modRequirements live for high-precision 3-tier compatibility scoring!
+    // Fetch modCategory & full modRequirements live for high-precision 3-tier compatibility & prerequisite guidance!
     NSString *q = [NSString stringWithFormat:
-        @"{ mods(filter: { gameDomainName: [{ value: \"%@\", op: EQUALS }]%@ }, sort: [{ %@: { direction: DESC } }], count: %ld, offset: %ld) { totalCount nodes { modId gameId name summary author pictureUrl endorsements downloads updatedAt game { domainName } modCategory { name } modRequirements { nexusRequirements { nodes { modName } } } } } }",
+        @"{ mods(filter: { gameDomainName: [{ value: \"%@\", op: EQUALS }]%@ }, sort: [{ %@: { direction: DESC } }], count: %ld, offset: %ld) { totalCount nodes { modId gameId name version summary author pictureUrl endorsements downloads updatedAt game { domainName } modCategory { name } modRequirements { nexusRequirements { nodes { modId modName notes externalRequirement url gameId } } } } } }",
         LCMHEscapeGraphQLString(gameDomain),
         nameFilter,
         sortField,
@@ -638,40 +685,163 @@ static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Null
         NSMutableArray<LCMHNexusModItem *> *items = [NSMutableArray arrayWithCapacity:nodes.count];
         for (id obj in nodes) {
             if (![obj isKindOfClass:NSDictionary.class]) continue;
-            LCMHNexusModItem *m = [LCMHNexusModItem new];
-            m.source = LCMHWorkshopSourceNexus;
-            m.modId = [obj[@"modId"] integerValue];
-            m.gameId = [obj[@"gameId"] integerValue];
-            NSDictionary *gObj = [obj[@"game"] isKindOfClass:NSDictionary.class] ? obj[@"game"] : nil;
-            m.gameDomain = LCMHNexusStr(gObj[@"domainName"]).length > 0 ? LCMHNexusStr(gObj[@"domainName"]) : gameDomain;
-            m.name = LCMHNexusStr(obj[@"name"]);
-            m.summary = LCMHNexusStr(obj[@"summary"]);
-            m.author = LCMHNexusStr(obj[@"author"]);
-            NSDictionary *catObj = [obj[@"modCategory"] isKindOfClass:NSDictionary.class] ? obj[@"modCategory"] : nil;
-            m.categoryName = catObj ? LCMHNexusStr(catObj[@"name"]) : nil;
-
-            NSMutableArray<NSString *> *reqs = [NSMutableArray array];
-            NSDictionary *reqRoot = [obj[@"modRequirements"] isKindOfClass:NSDictionary.class] ? obj[@"modRequirements"] : nil;
-            NSDictionary *nexReqs = [reqRoot[@"nexusRequirements"] isKindOfClass:NSDictionary.class] ? reqRoot[@"nexusRequirements"] : nil;
-            NSArray *reqNodes = [nexReqs[@"nodes"] isKindOfClass:NSArray.class] ? nexReqs[@"nodes"] : nil;
-            for (id rn in reqNodes) {
-                if ([rn isKindOfClass:NSDictionary.class]) {
-                    NSString *rmn = LCMHNexusStr(rn[@"modName"]);
-                    if (rmn.length > 0) [reqs addObject:rmn];
+            LCMHNexusModItem *m = [self parseNexusModNode:obj fallbackDomain:gameDomain targetAdapter:adapter];
+            if (m && m.modId > 0) {
+                if (m.gameId > 0 && m.gameDomain.length > 0) {
+                    self.domainGameIdCache[m.gameDomain.lowercaseString] = @(m.gameId);
                 }
+                [items addObject:m];
             }
-            m.requiredModNames = reqs;
-
-            NSString *pic = LCMHNexusStr(obj[@"pictureUrl"]);
-            m.pictureUrl = pic.length > 0 ? pic : nil;
-            m.profileUrl = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld", m.gameDomain, (long)m.modId];
-            m.endorsements = [obj[@"endorsements"] integerValue];
-            m.downloads = [obj[@"downloads"] integerValue];
-            m.updatedAt = LCMHNexusStr(obj[@"updatedAt"]);
-            [LCMHNexusClient evaluateCompatibilityForMod:m targetAdapter:adapter];
-            if (m.modId > 0) [items addObject:m];
         }
         completion(items, total, nil);
+    }];
+}
+
+- (LCMHNexusModItem *)parseNexusModNode:(NSDictionary *)obj
+                         fallbackDomain:(nullable NSString *)fallbackDomain
+                          targetAdapter:(LCMHModAdapterType)adapter {
+    LCMHNexusModItem *m = [LCMHNexusModItem new];
+    m.source = LCMHWorkshopSourceNexus;
+    m.modId = [obj[@"modId"] integerValue];
+    m.gameId = [obj[@"gameId"] integerValue];
+    NSDictionary *gObj = [obj[@"game"] isKindOfClass:NSDictionary.class] ? obj[@"game"] : nil;
+    NSString *dom = LCMHNexusStr(gObj[@"domainName"]);
+    m.gameDomain = dom.length > 0 ? dom : (fallbackDomain ?: @"");
+    m.name = LCMHNexusStr(obj[@"name"]);
+    m.summary = LCMHNexusStr(obj[@"summary"]);
+    m.latestVersion = LCMHNexusStr(obj[@"version"]);
+    m.author = LCMHNexusStr(obj[@"author"]);
+    NSDictionary *catObj = [obj[@"modCategory"] isKindOfClass:NSDictionary.class] ? obj[@"modCategory"] : nil;
+    m.categoryName = catObj ? LCMHNexusStr(catObj[@"name"]) : nil;
+
+    NSMutableArray<NSString *> *reqNames = [NSMutableArray array];
+    NSMutableArray<LCMHNexusRequirementItem *> *reqItems = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenReqKeys = [NSMutableSet set];
+
+    NSDictionary *reqRoot = [obj[@"modRequirements"] isKindOfClass:NSDictionary.class] ? obj[@"modRequirements"] : nil;
+    NSDictionary *nexReqs = [reqRoot[@"nexusRequirements"] isKindOfClass:NSDictionary.class] ? reqRoot[@"nexusRequirements"] : nil;
+    NSArray *reqNodes = [nexReqs[@"nodes"] isKindOfClass:NSArray.class] ? nexReqs[@"nodes"] : nil;
+    for (id rn in reqNodes) {
+        if (![rn isKindOfClass:NSDictionary.class]) continue;
+        NSString *rmn = [LCMHNexusStr(rn[@"modName"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (rmn.length == 0) continue;
+        [reqNames addObject:rmn];
+        LCMHNexusRequirementItem *ri = [LCMHNexusRequirementItem new];
+        id rawId = rn[@"modId"];
+        if ([rawId isKindOfClass:NSNumber.class]) ri.modId = [rawId integerValue];
+        else if ([rawId isKindOfClass:NSString.class]) ri.modId = [(NSString *)rawId integerValue];
+        id rawGid = rn[@"gameId"];
+        if ([rawGid isKindOfClass:NSNumber.class]) ri.gameId = [rawGid integerValue];
+        else if ([rawGid isKindOfClass:NSString.class]) ri.gameId = [(NSString *)rawGid integerValue];
+        if (ri.gameId <= 0) ri.gameId = m.gameId;
+        ri.gameDomain = m.gameDomain;
+        ri.modName = rmn;
+        NSString *notes = [LCMHNexusStr(rn[@"notes"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        ri.notes = notes.length > 0 ? notes : nil;
+        ri.externalRequirement = [rn[@"externalRequirement"] boolValue];
+        NSString *rurl = [LCMHNexusStr(rn[@"url"]) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (rurl.length > 0) {
+            ri.url = rurl;
+        } else if (!ri.externalRequirement && ri.modId > 0 && m.gameDomain.length > 0) {
+            ri.url = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld", m.gameDomain, (long)ri.modId];
+        }
+        ri.fromDescription = NO;
+        NSString *dedupKey = (ri.modId > 0 && !ri.externalRequirement)
+            ? [NSString stringWithFormat:@"id:%ld", (long)ri.modId]
+            : [NSString stringWithFormat:@"name:%@", rmn.lowercaseString];
+        if (![seenReqKeys containsObject:dedupKey]) {
+            [seenReqKeys addObject:dedupKey];
+            [reqItems addObject:ri];
+        }
+    }
+
+    NSString *rawDesc = LCMHNexusStr(obj[@"description"]);
+    if (rawDesc.length > 0) {
+        NSString *formatted = [LCMHNexusClient formatModDescription:rawDesc];
+        m.fullDescription = formatted;
+        m.descriptionRequirementHints = [LCMHNexusClient extractRequirementHintsFromFormattedDescription:formatted];
+
+        NSArray<LCMHNexusRequirementItem *> *descLinks = [LCMHNexusClient extractDescriptionLinkedRequirements:rawDesc
+                                                                                                 defaultDomain:m.gameDomain
+                                                                                                 defaultGameId:m.gameId
+                                                                                                  excludeModId:m.modId];
+        for (LCMHNexusRequirementItem *dl in descLinks) {
+            NSString *dedupKey = [NSString stringWithFormat:@"id:%ld", (long)dl.modId];
+            if (![seenReqKeys containsObject:dedupKey]) {
+                [seenReqKeys addObject:dedupKey];
+                [reqItems addObject:dl];
+            }
+        }
+    }
+
+    m.requiredModNames = reqNames;
+    m.requirements = reqItems;
+
+    NSString *pic = LCMHNexusStr(obj[@"pictureUrl"]);
+    m.pictureUrl = pic.length > 0 ? pic : nil;
+    m.profileUrl = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld", m.gameDomain, (long)m.modId];
+    m.endorsements = [obj[@"endorsements"] integerValue];
+    m.downloads = [obj[@"downloads"] integerValue];
+    m.updatedAt = LCMHNexusStr(obj[@"updatedAt"]);
+    [LCMHNexusClient evaluateCompatibilityForMod:m targetAdapter:adapter];
+    return m;
+}
+
+- (void)resolveGameIdForDomain:(nullable NSString *)gameDomain
+                providedGameId:(NSInteger)gameId
+                    completion:(void (^)(NSInteger resolvedGameId))completion {
+    if (gameId > 0) {
+        if (gameDomain.length > 0) self.domainGameIdCache[gameDomain.lowercaseString] = @(gameId);
+        completion(gameId);
+        return;
+    }
+    NSString *dom = [gameDomain ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    if (dom.length == 0) { completion(0); return; }
+    NSNumber *cached = self.domainGameIdCache[dom];
+    if (cached && cached.integerValue > 0) {
+        completion(cached.integerValue);
+        return;
+    }
+    NSString *q = [NSString stringWithFormat:
+        @"{ games(filter: { domainName: [{ value: \"%@\", op: EQUALS }] }, count: 1) { nodes { id domainName } } }",
+        LCMHEscapeGraphQLString(dom)];
+    [self postGraphQLQuery:q completion:^(NSDictionary *dataDict, NSError *error) {
+        NSArray *nodes = [dataDict[@"games"][@"nodes"] isKindOfClass:NSArray.class] ? dataDict[@"games"][@"nodes"] : nil;
+        NSDictionary *first = [nodes.firstObject isKindOfClass:NSDictionary.class] ? nodes.firstObject : nil;
+        NSInteger gid = first ? [first[@"id"] integerValue] : 0;
+        if (gid > 0) self.domainGameIdCache[dom] = @(gid);
+        completion(gid);
+    }];
+}
+
+- (void)fetchModDetailsForDomain:(nullable NSString *)gameDomain
+                          gameId:(NSInteger)gameId
+                           modId:(NSInteger)modId
+                   targetAdapter:(LCMHModAdapterType)adapter
+                      completion:(void (^)(LCMHNexusModItem * _Nullable, NSError * _Nullable))completion {
+    if (modId <= 0) {
+        completion(nil, [NSError errorWithDomain:@"LCMHNexus" code:-1 userInfo:@{NSLocalizedDescriptionKey: @"无效的 Mod ID"}]);
+        return;
+    }
+    [self resolveGameIdForDomain:gameDomain providedGameId:gameId completion:^(NSInteger resolvedGid) {
+        if (resolvedGid <= 0) {
+            completion(nil, [NSError errorWithDomain:@"LCMHNexus" code:-2 userInfo:@{NSLocalizedDescriptionKey: @"无法识别该游戏的 NexusMods ID"}]);
+            return;
+        }
+        NSString *q = [NSString stringWithFormat:
+            @"{ mods(filter: { gameId: [{ value: \"%ld\", op: EQUALS }], modId: [{ value: \"%ld\", op: EQUALS }] }, count: 1) { nodes { modId gameId name version summary description author pictureUrl endorsements downloads updatedAt game { domainName } modCategory { name } modRequirements { nexusRequirements { nodes { modId modName notes externalRequirement url gameId } } } } } }",
+            (long)resolvedGid, (long)modId];
+        [self postGraphQLQuery:q completion:^(NSDictionary *dataDict, NSError *error) {
+            if (error || !dataDict) { completion(nil, error); return; }
+            NSArray *nodes = [dataDict[@"mods"][@"nodes"] isKindOfClass:NSArray.class] ? dataDict[@"mods"][@"nodes"] : nil;
+            NSDictionary *first = [nodes.firstObject isKindOfClass:NSDictionary.class] ? nodes.firstObject : nil;
+            if (!first) {
+                completion(nil, [NSError errorWithDomain:@"LCMHNexus" code:404 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"未找到 Nexus Mod #%ld", (long)modId]}]);
+                return;
+            }
+            LCMHNexusModItem *parsed = [self parseNexusModNode:first fallbackDomain:gameDomain targetAdapter:adapter];
+            completion(parsed, nil);
+        }];
     }];
 }
 
@@ -764,15 +934,264 @@ static BOOL LCMHIsREEnginePakTarget(LCMHModAdapterType adapter, NSString * _Null
         if (completion) completion(nil);
         return;
     }
-    NSString *q = [NSString stringWithFormat:
-        @"{ mods(filter: { gameDomainName: [{ value: \"%@\", op: EQUALS }], modId: [{ value: \"%ld\", op: EQUALS }] }, count: 1) { nodes { pictureUrl } } }",
-        LCMHEscapeGraphQLString(gameDomain), (long)modId];
-    [self postGraphQLQuery:q completion:^(NSDictionary *dataDict, NSError *error) {
-        NSArray *nodes = [dataDict[@"mods"][@"nodes"] isKindOfClass:NSArray.class] ? dataDict[@"mods"][@"nodes"] : nil;
-        NSDictionary *first = [nodes.firstObject isKindOfClass:NSDictionary.class] ? nodes.firstObject : nil;
-        NSString *pic = first ? LCMHNexusStr(first[@"pictureUrl"]) : @"";
-        if (completion) completion(pic.length > 0 ? pic : nil);
+    [self resolveGameIdForDomain:gameDomain providedGameId:0 completion:^(NSInteger gid) {
+        if (gid <= 0) {
+            if (completion) completion(nil);
+            return;
+        }
+        NSString *q = [NSString stringWithFormat:
+            @"{ mods(filter: { gameId: [{ value: \"%ld\", op: EQUALS }], modId: [{ value: \"%ld\", op: EQUALS }] }, count: 1) { nodes { pictureUrl } } }",
+            (long)gid, (long)modId];
+        [self postGraphQLQuery:q completion:^(NSDictionary *dataDict, NSError *error) {
+            NSArray *nodes = [dataDict[@"mods"][@"nodes"] isKindOfClass:NSArray.class] ? dataDict[@"mods"][@"nodes"] : nil;
+            NSDictionary *first = [nodes.firstObject isKindOfClass:NSDictionary.class] ? nodes.firstObject : nil;
+            NSString *pic = first ? LCMHNexusStr(first[@"pictureUrl"]) : @"";
+            if (completion) completion(pic.length > 0 ? pic : nil);
+        }];
     }];
+}
+
+#pragma mark - Mod Description & Prerequisite Parsing
+
+static NSString *LCMHDecodeHTMLEntities(NSString *input) {
+    if (input.length == 0) return @"";
+    NSMutableString *s = [input mutableCopy];
+    [s replaceOccurrencesOfString:@"&nbsp;" withString:@" " options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&quot;" withString:@"\"" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&#39;" withString:@"'" options:0 range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&apos;" withString:@"'" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&lt;" withString:@"<" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&gt;" withString:@">" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"&amp;" withString:@"&" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+
+    NSRegularExpression *numRx = [NSRegularExpression regularExpressionWithPattern:@"&#(x[0-9a-fA-F]+|[0-9]+);" options:0 error:nil];
+    NSArray<NSTextCheckingResult *> *matches = [numRx matchesInString:s options:0 range:NSMakeRange(0, s.length)];
+    for (NSTextCheckingResult *m in [matches reverseObjectEnumerator]) {
+        NSString *code = [s substringWithRange:[m rangeAtIndex:1]];
+        unsigned long cp = 0;
+        if ([code.lowercaseString hasPrefix:@"x"]) {
+            cp = strtoul([code substringFromIndex:1].UTF8String, NULL, 16);
+        } else {
+            cp = strtoul(code.UTF8String, NULL, 10);
+        }
+        if (cp >= 32 && cp <= 0x10FFFF) {
+            uint32_t scalar = (uint32_t)cp;
+            NSString *ch = [[NSString alloc] initWithBytes:&scalar length:sizeof(scalar) encoding:NSUTF32LittleEndianStringEncoding];
+            if (ch.length > 0) [s replaceCharactersInRange:m.range withString:ch];
+        }
+    }
+    return s;
+}
+
+static void LCMHRegexReplace(NSMutableString *s, NSString *pattern, NSString *templ, NSRegularExpressionOptions opts) {
+    NSRegularExpression *rx = [NSRegularExpression regularExpressionWithPattern:pattern options:opts error:nil];
+    if (!rx) return;
+    [rx replaceMatchesInString:s options:0 range:NSMakeRange(0, s.length) withTemplate:templ];
+}
+
++ (NSString *)formatModDescription:(nullable NSString *)rawText {
+    if (rawText.length == 0) return @"";
+    NSMutableString *s = [rawText mutableCopy];
+    [s replaceOccurrencesOfString:@"\r\n" withString:@"\n" options:0 range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"\r" withString:@"\n" options:0 range:NSMakeRange(0, s.length)];
+    [s replaceOccurrencesOfString:@"\uFEFF" withString:@"" options:0 range:NSMakeRange(0, s.length)];
+
+    // HTML line breaks & block separators
+    LCMHRegexReplace(s, @"<br\\s*/?>", @"\n", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"</(p|div|h[1-6]|tr|blockquote)>", @"\n", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"<li[^>]*>", @"\n• ", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"<hr\\s*/?>", @"\n──────────\n", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"<a\\s+[^>]*href=[\"']([^\"']+)[\"'][^>]*>(.*?)</a>", @"$2", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+
+    // Strip embedded images & videos (keep text readable)
+    LCMHRegexReplace(s, @"\\[img[^\\]]*\\].*?\\[/img\\]", @"", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+    LCMHRegexReplace(s, @"\\[youtube[^\\]]*\\].*?\\[/youtube\\]", @"[视频链接]", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+
+    // Preserve BBCode link labels; if empty label, omit clutter or keep clean text
+    LCMHRegexReplace(s, @"\\[url=([^\\]]+)\\](.*?)\\[/url\\]", @"$2", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+    LCMHRegexReplace(s, @"\\[url\\](.*?)\\[/url\\]", @"$1", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+
+    // List items, dividers & headings
+    LCMHRegexReplace(s, @"\\[\\*\\]", @"\n• ", 0);
+    LCMHRegexReplace(s, @"\\[line\\]", @"\n──────────\n", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"\\[heading\\](.*?)\\[/heading\\]", @"\n【$1】\n", NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators);
+    LCMHRegexReplace(s, @"\\[spoiler\\]", @"\n[折叠内容]\n", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, @"\\[/spoiler\\]", @"\n", NSRegularExpressionCaseInsensitive);
+
+    // Strip remaining BBCode formatting tags (repeat twice for nested tags)
+    NSString *bbTagPattern = @"\\[/?(b|i|u|s|center|left|right|color|size|font|list|quote|code|indent|table|tr|td|th|heading|img|url)[^\\]]*\\]";
+    LCMHRegexReplace(s, bbTagPattern, @"", NSRegularExpressionCaseInsensitive);
+    LCMHRegexReplace(s, bbTagPattern, @"", NSRegularExpressionCaseInsensitive);
+
+    // Strip remaining HTML tags
+    LCMHRegexReplace(s, @"<[^>]+>", @"", 0);
+
+    // Decode HTML entities
+    s = [LCMHDecodeHTMLEntities(s) mutableCopy];
+
+    // Normalize line whitespace and collapse excessive blank lines
+    NSArray<NSString *> *rawLines = [s componentsSeparatedByString:@"\n"];
+    NSMutableArray<NSString *> *cleanLines = [NSMutableArray arrayWithCapacity:rawLines.count];
+    NSInteger consecutiveBlanks = 0;
+    for (NSString *line in rawLines) {
+        NSString *t = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (t.length == 0) {
+            consecutiveBlanks++;
+            if (consecutiveBlanks <= 1 && cleanLines.count > 0) {
+                [cleanLines addObject:@""];
+            }
+        } else {
+            consecutiveBlanks = 0;
+            [cleanLines addObject:t];
+        }
+    }
+    while (cleanLines.count > 0 && cleanLines.lastObject.length == 0) {
+        [cleanLines removeLastObject];
+    }
+    return [cleanLines componentsJoinedByString:@"\n"];
+}
+
++ (NSArray<LCMHNexusRequirementItem *> *)extractDescriptionLinkedRequirements:(nullable NSString *)rawText
+                                                                defaultDomain:(nullable NSString *)defaultDomain
+                                                                defaultGameId:(NSInteger)defaultGameId
+                                                                 excludeModId:(NSInteger)excludeModId {
+    if (rawText.length == 0) return @[];
+    NSMutableArray<LCMHNexusRequirementItem *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    void (^recordMatch)(NSString *, NSInteger, NSString *) = ^(NSString *dom, NSInteger mid, NSString *label) {
+        if (mid <= 0 || mid == excludeModId) return;
+        NSString *normDom = (dom.length > 0 ? dom : (defaultDomain ?: @"")).lowercaseString;
+        if (normDom.length == 0) return;
+        // Only surface links for the same game (or any Nexus mod link if defaultDomain is empty)
+        if (defaultDomain.length > 0 && ![normDom isEqualToString:defaultDomain.lowercaseString]) return;
+        NSString *key = [NSString stringWithFormat:@"%@:%ld", normDom, (long)mid];
+        if ([seen containsObject:key]) return;
+        [seen addObject:key];
+
+        NSString *cleanLabel = [LCMHNexusClient formatModDescription:label];
+        cleanLabel = [[cleanLabel componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+        cleanLabel = [cleanLabel stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (cleanLabel.length == 0 || [cleanLabel.lowercaseString hasPrefix:@"http"] || cleanLabel.length > 80) {
+            cleanLabel = [NSString stringWithFormat:@"Nexus Mod #%ld", (long)mid];
+        }
+
+        LCMHNexusRequirementItem *item = [LCMHNexusRequirementItem new];
+        item.modId = mid;
+        item.gameId = [normDom isEqualToString:(defaultDomain ?: @"").lowercaseString] ? defaultGameId : 0;
+        item.gameDomain = normDom;
+        item.modName = cleanLabel;
+        item.notes = @"简介正文提及的关联 / 前置 Mod";
+        item.externalRequirement = NO;
+        item.url = [NSString stringWithFormat:@"https://www.nexusmods.com/%@/mods/%ld", normDom, (long)mid];
+        item.fromDescription = YES;
+        [out addObject:item];
+    };
+
+    // 1. BBCode [url=https://www.nexusmods.com/<domain>/mods/<id>...]Label[/url]
+    NSRegularExpression *bbRx = [NSRegularExpression regularExpressionWithPattern:
+        @"\\[url=https?://(?:www\\.)?nexusmods\\.com/([a-z0-9_-]+)/mods/(\\d+)[^\\]]*\\](.*?)\\[/url\\]"
+        options:NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators error:nil];
+    for (NSTextCheckingResult *m in [bbRx matchesInString:rawText options:0 range:NSMakeRange(0, rawText.length)]) {
+        NSString *dom = [rawText substringWithRange:[m rangeAtIndex:1]];
+        NSInteger mid = [[rawText substringWithRange:[m rangeAtIndex:2]] integerValue];
+        NSString *lbl = [rawText substringWithRange:[m rangeAtIndex:3]];
+        recordMatch(dom, mid, lbl);
+    }
+
+    // 2. HTML <a href="https://www.nexusmods.com/<domain>/mods/<id>...>Label</a>
+    NSRegularExpression *htmlRx = [NSRegularExpression regularExpressionWithPattern:
+        @"<a\\s+[^>]*href=[\"']https?://(?:www\\.)?nexusmods\\.com/([a-z0-9_-]+)/mods/(\\d+)[^\"']*[\"'][^>]*>(.*?)</a>"
+        options:NSRegularExpressionCaseInsensitive | NSRegularExpressionDotMatchesLineSeparators error:nil];
+    for (NSTextCheckingResult *m in [htmlRx matchesInString:rawText options:0 range:NSMakeRange(0, rawText.length)]) {
+        NSString *dom = [rawText substringWithRange:[m rangeAtIndex:1]];
+        NSInteger mid = [[rawText substringWithRange:[m rangeAtIndex:2]] integerValue];
+        NSString *lbl = [rawText substringWithRange:[m rangeAtIndex:3]];
+        recordMatch(dom, mid, lbl);
+    }
+
+    // 3. Bare NexusMods URLs
+    NSRegularExpression *bareRx = [NSRegularExpression regularExpressionWithPattern:
+        @"https?://(?:www\\.)?nexusmods\\.com/([a-z0-9_-]+)/mods/(\\d+)"
+        options:NSRegularExpressionCaseInsensitive error:nil];
+    for (NSTextCheckingResult *m in [bareRx matchesInString:rawText options:0 range:NSMakeRange(0, rawText.length)]) {
+        NSString *dom = [rawText substringWithRange:[m rangeAtIndex:1]];
+        NSInteger mid = [[rawText substringWithRange:[m rangeAtIndex:2]] integerValue];
+        recordMatch(dom, mid, @"");
+    }
+
+    if (out.count > 12) {
+        return [out subarrayWithRange:NSMakeRange(0, 12)];
+    }
+    return out;
+}
+
++ (NSArray<NSString *> *)extractRequirementHintsFromFormattedDescription:(nullable NSString *)formattedText {
+    if (formattedText.length == 0) return @[];
+    NSArray<NSString *> *lines = [formattedText componentsSeparatedByString:@"\n"];
+    NSMutableArray<NSString *> *hints = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+
+    NSArray<NSString *> *sectionHeaders = @[
+        @"requirements", @"requirement", @"dependencies", @"dependency", @"prerequisites", @"prerequisite",
+        @"required mods", @"needed mods", @"install requirements",
+        @"前置", @"前置需求", @"前置模组", @"前置mod", @"依赖", @"依赖模组", @"安装要求", @"使用要求", @"必装"
+    ];
+    NSArray<NSString *> *inlineCues = @[
+        @"requires ", @"required:", @"requirements:", @"dependency", @"dependencies", @"prerequisite",
+        @"you must install", @"must have ", @"you will need ", @"you need ", @"depends on ",
+        @"needs ", @"前置", @"依赖", @"必须安装", @"需要先装", @"需要安装", @"需要前置", @"需装", @"必装"
+    ];
+
+    NSInteger captureRemaining = 0;
+    for (NSString *rawLine in lines) {
+        NSString *line = [rawLine stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (line.length == 0 || [line hasPrefix:@"────"]) {
+            if (captureRemaining > 0 && line.length == 0) captureRemaining--;
+            continue;
+        }
+        NSString *low = line.lowercaseString;
+        NSString *strippedHeader = [[low stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@":：[]【】()•-*# "]]
+                                    stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+
+        BOOL isHeader = NO;
+        if (line.length <= 42) {
+            for (NSString *h in sectionHeaders) {
+                if ([strippedHeader isEqualToString:h] || [strippedHeader hasPrefix:[h stringByAppendingString:@" "]] || [strippedHeader hasSuffix:h]) {
+                    isHeader = YES;
+                    break;
+                }
+            }
+        }
+        if (isHeader) {
+            captureRemaining = 5;
+            continue;
+        }
+
+        BOOL matched = NO;
+        if (captureRemaining > 0) {
+            matched = YES;
+            captureRemaining--;
+        } else {
+            for (NSString *cue in inlineCues) {
+                if ([low containsString:cue]) {
+                    matched = YES;
+                    break;
+                }
+            }
+        }
+
+        if (matched) {
+            // Skip overly noisy generic lines (e.g. "no requirements" only kept if short & useful)
+            NSString *clipped = line.length > 200 ? [[line substringToIndex:197] stringByAppendingString:@"…"] : line;
+            if (![seen containsObject:clipped.lowercaseString]) {
+                [seen addObject:clipped.lowercaseString];
+                [hints addObject:clipped];
+                if (hints.count >= 8) break;
+            }
+        }
+    }
+    return hints;
 }
 
 #pragma mark - GameBanana REST API v11 (Zero API Key & Direct CDN Downloads)

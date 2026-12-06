@@ -2034,9 +2034,44 @@ static void TestStardewAndMultiGameBidirectionalSync(NSURL *tmpDir) {
     printf("  [PASS] Stardew Valley & Multi-Game Bidirectional Sync (Unicode folders, JSONC UpdateKeys, mods_control.json, .lcmodhub_bridge.json, StS2 lossless toggle)\n");
 }
 
+static void TestDescriptionAndRequirementsParser(void) {
+    NSString *rawBB = @"[center][url=https://twitter.com/author][img]https://cdn.example/banner.png[/img][/url][/center]"
+                       "<br />[heading]Requirements[/heading]<br />"
+                       "[list][*]You must install [url=https://www.nexusmods.com/stardewvalley/mods/1915]Content Patcher[/url] &amp; [url=https://www.nexusmods.com/stardewvalley/mods/1348?tab=files]SpaceCore[/url]<br />"
+                       "[*]前置需求：需要安装 Calcifer 框架（https://www.nexusmods.com/stardewvalley/mods/20802）<br />"
+                       "[/list]<br />[color=#ff0000]Self link: https://www.nexusmods.com/stardewvalley/mods/9999[/color]";
+
+    NSString *formatted = [LCMHNexusClient formatModDescription:rawBB];
+    assert([formatted containsString:@"【Requirements】"]);
+    assert([formatted containsString:@"Content Patcher & SpaceCore"]);
+    assert([formatted containsString:@"前置需求：需要安装 Calcifer"]);
+    assert(![formatted containsString:@"[img]"]);
+    assert(![formatted containsString:@"[color="]);
+    assert(![formatted containsString:@"<br"]);
+
+    NSArray<LCMHNexusRequirementItem *> *links = [LCMHNexusClient extractDescriptionLinkedRequirements:rawBB
+                                                                                         defaultDomain:@"stardewvalley"
+                                                                                         defaultGameId:1303
+                                                                                          excludeModId:9999];
+    assert(links.count == 3);
+    assert(links[0].modId == 1915 && [links[0].modName isEqualToString:@"Content Patcher"] && links[0].fromDescription);
+    assert(links[1].modId == 1348 && [links[1].modName isEqualToString:@"SpaceCore"] && links[1].fromDescription);
+    assert(links[2].modId == 20802 && links[2].fromDescription);
+
+    NSArray<NSString *> *hints = [LCMHNexusClient extractRequirementHintsFromFormattedDescription:formatted];
+    assert(hints.count >= 2);
+    BOOL foundCP = NO, foundZh = NO;
+    for (NSString *h in hints) {
+        if ([h containsString:@"Content Patcher"]) foundCP = YES;
+        if ([h containsString:@"Calcifer"]) foundZh = YES;
+    }
+    assert(foundCP && foundZh);
+    printf("  [PASS] Mod Description BBCode/HTML Formatter & Prerequisite Link/Hint Extractor\n");
+}
+
 int main(int argc, const char * argv[]) {
     @autoreleasepool {
-        printf("=== Running LCModHub v1.6.0 Host Unit Tests ===\n");
+        printf("=== Running LCModHub v1.6.1 Host Unit Tests ===\n");
         NSURL *tmpDir = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES]
                          URLByAppendingPathComponent:[NSString stringWithFormat:@"lcmh_tests_%@", NSUUID.UUID.UUIDString]
                                          isDirectory:YES];
@@ -2044,6 +2079,7 @@ int main(int argc, const char * argv[]) {
 
         TestUniversalArchives(tmpDir);
         TestCompatibilityEngine();
+        TestDescriptionAndRequirementsParser();
         TestMultiStreamDownloader(tmpDir);
         TestModManagerEndToEnd(tmpDir);
         TestGameClassificationAllPorts(tmpDir);
@@ -2062,7 +2098,7 @@ int main(int argc, const char * argv[]) {
         TestMHRiseDSSSEventMerger();
 
         [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
-        printf("=== ALL LCModHub v1.6.0 HOST UNIT TESTS PASSED ===\n");
+        printf("=== ALL LCModHub v1.6.1 HOST UNIT TESTS PASSED ===\n");
     }
     return 0;
 }

@@ -277,6 +277,9 @@
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(nullable NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
+        self.clipsToBounds = YES;
+        self.contentView.clipsToBounds = YES;
+
         self.thumbView = [UIImageView new];
         self.thumbView.translatesAutoresizingMaskIntoConstraints = NO;
         self.thumbView.contentMode = UIViewContentModeScaleAspectFill;
@@ -301,6 +304,10 @@
         self.modTitleLabel.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightSemibold];
         self.modTitleLabel.textColor = UIColor.labelColor;
         self.modTitleLabel.numberOfLines = 2;
+        self.modTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.modTitleLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.modTitleLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.modTitleLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.contentView addSubview:self.modTitleLabel];
 
         self.modDetailLabel = [UILabel new];
@@ -308,13 +315,24 @@
         self.modDetailLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
         self.modDetailLabel.textColor = UIColor.secondaryLabelColor;
         self.modDetailLabel.numberOfLines = 2;
+        self.modDetailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [self.modDetailLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.modDetailLabel setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [self.modDetailLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
         [self.contentView addSubview:self.modDetailLabel];
 
+        // Use UITableViewCell.accessoryView for the toggle switch so UIKit strictly right-aligns
+        // every row's switch into one uniform column regardless of long CJK/English titles or iOS 26/27 switch sizing.
         self.enableSwitch = [UISwitch new];
-        self.enableSwitch.translatesAutoresizingMaskIntoConstraints = NO;
         self.enableSwitch.onTintColor = UIColor.systemTealColor;
+        [self.enableSwitch sizeToFit];
         [self.enableSwitch addTarget:self action:@selector(switchValueChanged:) forControlEvents:UIControlEventValueChanged];
-        [self.contentView addSubview:self.enableSwitch];
+        self.accessoryView = self.enableSwitch;
+
+        NSLayoutConstraint *detailBottom = [self.modDetailLabel.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-10];
+        detailBottom.priority = UILayoutPriorityRequired;
+        NSLayoutConstraint *detailBottomPref = [self.modDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10];
+        detailBottomPref.priority = UILayoutPriorityDefaultHigh;
 
         [NSLayoutConstraint activateConstraints:@[
             [self.thumbView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:14],
@@ -329,17 +347,15 @@
             [self.placeholderIcon.widthAnchor constraintEqualToConstant:24],
             [self.placeholderIcon.heightAnchor constraintEqualToConstant:24],
 
-            [self.enableSwitch.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-14],
-            [self.enableSwitch.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-
             [self.modTitleLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
             [self.modTitleLabel.leadingAnchor constraintEqualToAnchor:self.thumbView.trailingAnchor constant:12],
-            [self.modTitleLabel.trailingAnchor constraintEqualToAnchor:self.enableSwitch.leadingAnchor constant:-10],
+            [self.modTitleLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
 
             [self.modDetailLabel.topAnchor constraintEqualToAnchor:self.modTitleLabel.bottomAnchor constant:3],
             [self.modDetailLabel.leadingAnchor constraintEqualToAnchor:self.modTitleLabel.leadingAnchor],
             [self.modDetailLabel.trailingAnchor constraintEqualToAnchor:self.modTitleLabel.trailingAnchor],
-            [self.modDetailLabel.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
+            detailBottom,
+            detailBottomPref,
         ]];
     }
     return self;
