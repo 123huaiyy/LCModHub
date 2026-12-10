@@ -32,7 +32,8 @@
 
 - (void)start {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    [nc addObserver:self selector:@selector(scheduleAttach) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(onAppBecomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(onAppDidEnterBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(scheduleAttach) name:UIWindowDidBecomeKeyNotification object:nil];
     [nc addObserver:self selector:@selector(scheduleAttach) name:UIWindowDidBecomeVisibleNotification object:nil];
     [nc addObserver:self selector:@selector(purgeCachesNow) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
@@ -41,13 +42,29 @@
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self ensureMounted];
+        [self startVisibilityTimerIfNeeded];
     });
+}
 
-    self.visibilityTimer = [NSTimer scheduledTimerWithTimeInterval:0.8
+- (void)startVisibilityTimerIfNeeded {
+    if (self.visibilityTimer) return;
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+    self.visibilityTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                             target:self
                                                           selector:@selector(syncVisibility)
                                                           userInfo:nil
                                                            repeats:YES];
+    self.visibilityTimer.tolerance = 0.8;
+}
+
+- (void)onAppBecomeActive {
+    [self scheduleAttach];
+    [self startVisibilityTimerIfNeeded];
+}
+
+- (void)onAppDidEnterBackground {
+    [self.visibilityTimer invalidate];
+    self.visibilityTimer = nil;
 }
 
 - (void)purgeCachesNow {
@@ -105,30 +122,33 @@
 }
 
 - (void)buildPillView {
-    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 92, 40)];
-    container.layer.cornerRadius = 20.0;
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 78, 34)];
+    container.layer.cornerRadius = 17.0;
+    container.layer.cornerCurve = kCACornerCurveContinuous;
     container.layer.shadowColor = UIColor.blackColor.CGColor;
-    container.layer.shadowOpacity = 0.22;
-    container.layer.shadowRadius = 10.0;
-    container.layer.shadowOffset = CGSizeMake(0, 4);
+    container.layer.shadowOpacity = 0.12;
+    container.layer.shadowRadius = 4.0;
+    container.layer.shadowOffset = CGSizeMake(0, 2);
+    container.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:container.bounds cornerRadius:17.0].CGPath;
 
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-    blur.frame = container.bounds;
-    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    blur.layer.cornerRadius = 20.0;
-    blur.layer.masksToBounds = YES;
-    blur.layer.borderWidth = 0.8;
-    blur.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.55].CGColor;
-    blur.userInteractionEnabled = NO;
-    [container addSubview:blur];
+    UIView *surface = [[UIView alloc] initWithFrame:container.bounds];
+    surface.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    surface.backgroundColor = [UIColor.secondarySystemBackgroundColor colorWithAlphaComponent:0.92];
+    surface.layer.cornerRadius = 17.0;
+    surface.layer.cornerCurve = kCACornerCurveContinuous;
+    surface.layer.masksToBounds = YES;
+    surface.layer.borderWidth = 0.5;
+    surface.layer.borderColor = [UIColor.separatorColor colorWithAlphaComponent:0.45].CGColor;
+    surface.userInteractionEnabled = NO;
+    [container addSubview:surface];
 
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
     btn.frame = container.bounds;
     btn.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIFontWeightSemibold];
+    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIFontWeightSemibold];
     [btn setImage:[UIImage systemImageNamed:@"puzzlepiece.extension.fill" withConfiguration:symCfg] forState:UIControlStateNormal];
     [btn setTitle:@" Mod" forState:UIControlStateNormal];
-    btn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    btn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightSemibold];
     btn.tintColor = UIColor.systemTealColor;
     [btn addTarget:self action:@selector(openModHubTapped) forControlEvents:UIControlEventTouchUpInside];
     [container addSubview:btn];
