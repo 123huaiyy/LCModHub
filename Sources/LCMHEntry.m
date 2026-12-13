@@ -269,7 +269,6 @@
         if (w) [weakSelf applySavedPositionInWindow:w];
     };
 
-    __weak typeof(self) weakSelf = self;
     hub.onDismiss = ^{
         [weakSelf handleHubDismissed];
     };
