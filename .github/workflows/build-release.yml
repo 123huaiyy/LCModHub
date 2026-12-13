@@ -54,18 +54,15 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（已装 Mod 开关齐排修复 · N网/香蕉网完整简介读取与前置自动提取）
+          ## LCModHub __TAG__（性能优化与轻量极简更新）
 
           独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4` + `libzstd 1.5.6`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态，原生支持 LiveContainer Ultimate-ThemeMod 宿主级一键开关）。
 
           ### 本版核心更新 (__TAG__)
-          - **📐 修复「已装 Mod」列表右侧开关不对齐问题**：
-            - 将 `LCMHInstalledModCell` 开关切换为 `UITableViewCell.accessoryView` 原生右对齐列，并为长中英文标题/路径配置低水平抗压缩优先级与安全裁剪，彻底杜绝超长 Mod 名把开关顶出右侧卡片边界的现象，所有行的开启键严格对齐成一整排。
-          - **📖 全新 Mod 完整简介阅读与前置依赖提取**：
-            - 详情页自动拉取 NexusMods 完整正文简介（`description`）与香蕉网正文说明，自动清理 BBCode / HTML 标签并排版呈现；支持页内展开/收起及 **全屏可选中阅读（支持长按直接调用 iOS 系统「翻译」与一键复制全文）**。
-            - **前置依赖双向核对 + 简介提及自动提取**：同时解析 Nexus 官方 `modRequirements`（含作者备注 `notes` 与站外依赖链接）以及**简介正文中作者提到的前置说明与 Nexus Mod 链接**；自动比对本机已装 Mod 状态，点击前置可直接跳转至该前置 Mod 详情页安装。
-            - 修复 NexusMods GraphQL v2 按 `modId` 查询必须携带 `gameId` 的协议限制，并支持工坊搜索框直接输入 Mod 数字 ID 或粘贴 N 网链接直达。
-          - **完整保留 v1.6.0 全部能力**：星露谷 `Documents/mods` 双向对接、Unicode 安全命名、多游戏适配扩展、Steam 创意工坊官方 SteamPipe 协议与类 Motrix 多线程下载器。
+          - **⚡ 零空闲轮询优化（与宿主深度省电同步）**：
+            - 当宿主关闭「启用 Mod 工坊悬浮球」或隐藏按钮时立即停止后台视图树巡检与周期性定时器，不再触发冗余窗口遍历；
+            - 用系统级 `UIAdaptivePresentationControllerDelegate` + 关闭回调替代工坊打开期间的 `0.4s` 轮询检查，同时保留极简轻量化悬浮胶囊（从 `v1.6.2` 引入）。
+          - **📐 完整保留 v1.6.1~v1.6.2 全部核心能力**：已装 Mod 开关齐排对齐、NexusMods/GameBanana 完整简介阅读与前置自动提取、星露谷 `Documents/mods` 双向对接、Unicode 安全命名、StS2/Brotato/多游戏适配扩展、Steam 创意工坊官方 SteamPipe 协议与类 Motrix 多线程下载器。
 
           ### 包含文件
           - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 19 组宿主端到端单元测试通过）

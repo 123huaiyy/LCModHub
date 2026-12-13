@@ -466,6 +466,15 @@
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if ((self.isBeingDismissed || self.navigationController.isBeingDismissed) && self.onDismiss) {
+        void (^cb)(void) = self.onDismiss;
+        self.onDismiss = nil;
+        cb();
+    }
+}
+
 - (void)setupNavigationBar {
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成"
                                                                              style:UIBarButtonItemStyleDone
@@ -780,7 +789,16 @@
     ]];
 }
 
-- (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)closeTapped {
+    __weak typeof(self) weakSelf = self;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (weakSelf.onDismiss) {
+            void (^cb)(void) = weakSelf.onDismiss;
+            weakSelf.onDismiss = nil;
+            cb();
+        }
+    }];
+}
 - (void)tabChanged:(UISegmentedControl *)sender { [self switchToTabIndex:sender.selectedSegmentIndex]; }
 
 - (void)switchToTabIndex:(NSInteger)idx {

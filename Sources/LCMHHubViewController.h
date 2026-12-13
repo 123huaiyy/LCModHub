@@ -9,6 +9,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LCMHHubViewController : UIViewController
 
 @property (nonatomic, copy, nullable) void (^onRequestResetFloatingButton)(void);
+@property (nonatomic, copy, nullable) void (^onDismiss)(void);
 
 @end
 

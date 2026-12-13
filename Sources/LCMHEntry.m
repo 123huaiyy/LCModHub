@@ -9,7 +9,7 @@
 #import "LCMHNexusClient.h"
 #import "LCMHHubViewController.h"
 
-@interface LCMHFloatingEntryController : NSObject
+@interface LCMHFloatingEntryController : NSObject <UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, weak, nullable) UIWindow *attachedWindow;
 @property (nonatomic, strong, nullable) UIView *pillView;
 @property (nonatomic, assign) CGSize lastAppliedWindowSize;
@@ -39,6 +39,7 @@
     [nc addObserver:self selector:@selector(purgeCachesNow) name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [nc addObserver:self selector:@selector(purgeCachesNow) name:LCMHPrepareForGameLaunchNotification object:nil];
     [nc addObserver:self selector:@selector(scheduleAttach) name:@"LCUltimateBuiltInModHubDidChange" object:nil];
+    [nc addObserver:self selector:@selector(scheduleAttach) name:LCMHSettingsDidChangeNotification object:nil];
 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self ensureMounted];
@@ -46,9 +47,17 @@
     });
 }
 
+- (BOOL)isFloatingPillSuppressed {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    BOOL builtInDisabled = ([ud objectForKey:@"LCUltimateBuiltInModHubEnabled"] != nil &&
+                            ![ud boolForKey:@"LCUltimateBuiltInModHubEnabled"]);
+    return builtInDisabled || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
+}
+
 - (void)startVisibilityTimerIfNeeded {
     if (self.visibilityTimer) return;
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+    if ([self isFloatingPillSuppressed]) return;
     self.visibilityTimer = [NSTimer scheduledTimerWithTimeInterval:2.0
                                                             target:self
                                                           selector:@selector(syncVisibility)
@@ -76,6 +85,7 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         [self ensureMounted];
         [self syncVisibility];
+        [self startVisibilityTimerIfNeeded];
     });
 }
 
@@ -209,6 +219,12 @@
 }
 
 - (void)syncVisibility {
+    if ([self isFloatingPillSuppressed]) {
+        self.pillView.hidden = YES;
+        [self.visibilityTimer invalidate];
+        self.visibilityTimer = nil;
+        return;
+    }
     if (!self.pillView) {
         [self ensureMounted];
         return;
@@ -222,12 +238,8 @@
         self.lastAppliedWindowSize = win.bounds.size;
     }
     BOOL guestActive = [LCMHHostBridge isMultitaskGuestVisibleInWindow:win];
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    BOOL builtInDisabled = ([ud objectForKey:@"LCUltimateBuiltInModHubEnabled"] != nil &&
-                            ![ud boolForKey:@"LCUltimateBuiltInModHubEnabled"]);
-    BOOL shouldHide = builtInDisabled || guestActive || self.hubPresented || [LCMHModManager sharedManager].floatingButtonHidden;
-    self.pillView.hidden = shouldHide;
-    if (!shouldHide) {
+    self.pillView.hidden = guestActive;
+    if (!guestActive) {
         [win bringSubviewToFront:self.pillView];
     }
 }
@@ -257,8 +269,14 @@
         if (w) [weakSelf applySavedPositionInWindow:w];
     };
 
+    __weak typeof(self) weakSelf = self;
+    hub.onDismiss = ^{
+        [weakSelf handleHubDismissed];
+    };
+
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:hub];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    nav.presentationController.delegate = self;
     if (@available(iOS 15.0, *)) {
         UISheetPresentationController *sheet = nav.sheetPresentationController;
         sheet.detents = @[UISheetPresentationControllerDetent.largeDetent];
@@ -267,27 +285,21 @@
 
     self.hubPresented = YES;
     self.pillView.hidden = YES;
+    [self.visibilityTimer invalidate];
+    self.visibilityTimer = nil;
 
     [presenter presentViewController:nav animated:YES completion:nil];
-
-    // Monitor dismissal cleanly without swizzling
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self watchHubDismissal:nav];
-    });
 }
 
-- (void)watchHubDismissal:(UIViewController *)vc {
-    __weak typeof(self) weakSelf = self;
-    __weak UIViewController *weakVC = vc;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!weakSelf) return;
-        if (!weakVC || weakVC.presentingViewController == nil) {
-            weakSelf.hubPresented = NO;
-            [weakSelf syncVisibility];
-        } else {
-            [weakSelf watchHubDismissal:weakVC];
-        }
-    });
+- (void)handleHubDismissed {
+    if (!self.hubPresented) return;
+    self.hubPresented = NO;
+    [self syncVisibility];
+    [self startVisibilityTimerIfNeeded];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self handleHubDismissed];
 }
 
 @end
