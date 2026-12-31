@@ -25,5 +25,5 @@ LiveContainer 手机端通用 **Mod 管理器 + Steam 创意工坊 + NexusMods (
 ## 安装方法
 
 1. 从 [Releases](https://github.com/123huaiyy/LCModHub/releases/latest) 下载 `LCModHub.dylib`。
-2. 在 LiveContainer 中打开底栏「模块 (Tweaks)」→ 右上角导入 `LCModHub.dylib` → 启用为全局模块并重启 LiveContainer。
+2. 官方 LC 3.8.18 可将 `LCModHub.dylib` 导入 `Tweaks/UIAddOns` 并开启 Add-ons。也可放在 `Tweaks/global` 并开启「向 LC 注入模块」。旧版使用原全局目录。只保留一份，在文件所在目录重签，彻底退出并重开 LC。
 3. 屏幕右侧会出现可拖动吸附的液态玻璃「🧩 Mod」悬浮按钮，点击即可进入 Mod 工坊。

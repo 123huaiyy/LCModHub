@@ -59,7 +59,11 @@ static NSDictionary * _Nullable LCMHReadPlist(NSURL *url) {
     }
     if (LCMHSendBool(defaultsClass, @"isLiveProcess", YES)) return NO;
     if (LCMHSendId(defaultsClass, @"lcGuestAppId") != nil) return NO;
-    if (LCMHSendId(defaultsClass, @"guestAppInfo") != nil) return NO;
+    // LC 3.8.18 uses this exact one-key dictionary to load UI add-ons in the host.
+    id info = LCMHSendId(defaultsClass, @"guestAppInfo");
+    if (info && (![info isKindOfClass:NSDictionary.class] ||
+                 ![info isEqualToDictionary:@{@"LCTweakFolder": @"UIAddOns"}])) return NO;
+    if (LCMHSendBool(defaultsClass, @"isStikDebug", NO)) return NO;
     if (LCMHSendBool(defaultsClass, @"isSideStore", NO)) return NO;
 
     NSBundle *hostBundle = LCMHSendId(defaultsClass, @"lcMainBundle");

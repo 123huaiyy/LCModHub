@@ -54,19 +54,9 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           cat > dist/release_notes.raw.md <<'EOF'
-          ## LCModHub __TAG__（性能优化与轻量极简更新）
+          - 修复官方 LC 3.8.18 启用 Add-ons 后将宿主误判为客体的问题，恢复工坊悬浮入口。
 
-          独立 iOS `arm64` 全局 `.dylib` 模块（静态内置 `libarchive 3.7.7` + `liblzma 5.6.4` + `libzstd 1.5.6`，100% Apple 系统库依赖，严格区分 LiveContainer 宿主 UI 与游戏运行态，原生支持 LiveContainer Ultimate-ThemeMod 宿主级一键开关）。
-
-          ### 本版核心更新 (__TAG__)
-          - **⚡ 零空闲轮询优化（与宿主深度省电同步）**：
-            - 当宿主关闭「启用 Mod 工坊悬浮球」或隐藏按钮时立即停止后台视图树巡检与周期性定时器，不再触发冗余窗口遍历；
-            - 用系统级 `UIAdaptivePresentationControllerDelegate` + 关闭回调替代工坊打开期间的 `0.4s` 轮询检查，同时保留极简轻量化悬浮胶囊（从 `v1.6.2` 引入）。
-          - **📐 完整保留 v1.6.1~v1.6.2 全部核心能力**：已装 Mod 开关齐排对齐、NexusMods/GameBanana 完整简介阅读与前置自动提取、星露谷 `Documents/mods` 双向对接、Unicode 安全命名、StS2/Brotato/多游戏适配扩展、Steam 创意工坊官方 SteamPipe 协议与类 Motrix 多线程下载器。
-
-          ### 包含文件
-          - `LCModHub.dylib`：iOS arm64 独立动态库（零警告编译 + Mach-O 校验 + 全套 19 组宿主端到端单元测试通过）
-          - `SHA256SUMS.txt`：SHA-256 校验和
+          官方 LC 3.8.18 可将 `LCModHub.dylib` 导入 `Tweaks/UIAddOns` 并开启 Add-ons。也可放在 `Tweaks/global` 并开启「向 LC 注入模块」。旧版使用原全局目录。只保留一份，在文件所在目录重签，彻底退出并重开 LC。
           EOF
           sed "s/^          //; s/__TAG__/${TAG}/g" dist/release_notes.raw.md > dist/release_notes.md
 
